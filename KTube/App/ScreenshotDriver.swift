@@ -11,7 +11,8 @@ import UIKit
  */
 @MainActor
 enum ScreenshotDriver {
-    static let testVideo = VideoItem(id: "aqz-KE-bpKQ", title: "")
+    // A video GitHub's runners may still play: YouTube bot-checks most videos from their addresses.
+    static let testVideo = VideoItem(id: "dQw4w9WgXcQ", title: "")
 
     static func start() {
         let env = ProcessInfo.processInfo.environment
