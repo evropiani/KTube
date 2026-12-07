@@ -128,7 +128,10 @@ struct HomeScreen: View {
             emptyMessage: signedIn ? "Pull down to try again." : "Watch a few videos or subscribe to channels, and KTube puts together a feed for you, on your phone.",
             emptyIcon: "house"
         ) {
-            BrandBar { AccountButton() }
+            BrandBar {
+                NotificationsButton()
+                AccountButton()
+            }
             ChipsRow(chips: home.chips.map(\.title), selected: home.selected) { title in
                 Haptics.select()
                 home.select(title)

@@ -111,6 +111,8 @@ public struct WebSession: Codable, Sendable, Equatable {
     public var userSessionId: String?
     /** The secondary channel (brand account) in use, if any. */
     public var delegatedSessionId: String?
+    /** The channel picked in KTube: a brand account's page id, "" for the account's own; nil: as youtube.com has it. */
+    public var chosenPageId: String?
     public var sessionIndex: String
 
     public init(clientVersion: String = ClientProfile.web().version, visitorData: String? = nil, hl: String = "en", gl: String = "US", cookies: [String: String] = [:], userSessionId: String? = nil, delegatedSessionId: String? = nil, sessionIndex: String = "0") {

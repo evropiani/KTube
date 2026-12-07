@@ -139,6 +139,13 @@ private struct ChannelHeader: View {
 struct PlaylistScreen: View {
     @Environment(\.theme) private var theme
     let playlistId: String
+    /** One of the account's own playlists: it can be renamed, emptied and deleted. */
+    var owned = false
+    @State private var editing = false
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var confirmDelete = false
+    @State private var title: String?
     @State private var page: PlaylistPage?
     @State private var videos: [VideoItem] = []
     @State private var continuation: String?
@@ -152,8 +159,16 @@ struct PlaylistScreen: View {
                 if let page {
                     PlaylistHeader(page: page, videos: videos)
                     ForEach(Array(videos.enumerated()), id: \.offset) { offset, video in
-                        VideoRow(video: video, playlistId: page.playlist.id, index: offset + 1)
-                            .padding(.horizontal, 12)
+                        HStack(spacing: 8) {
+                            if editing {
+                                Button { remove(video) } label: {
+                                    Image(systemName: "minus.circle.fill").font(.system(size: 22)).foregroundStyle(.red)
+                                }
+                                .accessibilityLabel("Remove from the playlist")
+                            }
+                            VideoRow(video: video, playlistId: page.playlist.id, index: offset + 1)
+                        }
+                        .padding(.horizontal, 12)
                     }
                     if continuation != nil {
                         ProgressView()
@@ -171,7 +186,7 @@ struct PlaylistScreen: View {
             .padding(.bottom, 30)
         }
         .background(c.background)
-        .navigationTitle(page?.playlist.title ?? "Playlist")
+        .navigationTitle(title ?? page?.playlist.title ?? "Playlist")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -184,10 +199,92 @@ struct PlaylistScreen: View {
                         }
                     }
                     Button { model.ui.shareItem = ShareItem(items: [Links.share(playlistId: playlistId)]) } label: { Label("Share", systemImage: "square.and.arrow.up") }
+                    if owned {
+                        Divider()
+                        Button { editing.toggle() } label: {
+                            editing ? Label("Done Removing", systemImage: "checkmark") : Label("Remove Videos", systemImage: "minus.circle")
+                        }
+                        if !Self.builtIn.contains(playlistId) {
+                            Button {
+                                newName = title ?? page?.playlist.title ?? ""
+                                renaming = true
+                            } label: { Label("Rename", systemImage: "pencil") }
+                            Menu {
+                                ForEach(PlaylistPrivacy.allCases, id: \.self) { privacy in
+                                    Button(privacy.label) { setPrivacy(privacy) }
+                                }
+                            } label: { Label("Who Can See It", systemImage: "lock") }
+                            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete Playlist", systemImage: "trash") }
+                        }
+                    }
                 } label: { Image(systemName: "ellipsis.circle") }
             }
         }
+        .alert("Rename playlist", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") { rename() }
+        }
+        .confirmationDialog("Delete this playlist from your YouTube account?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete Playlist", role: .destructive) { delete() }
+        }
         .task { if page == nil { await load() } }
+    }
+
+    /** Watch Later and Liked videos: videos come and go, but they can't be renamed or deleted. */
+    private static let builtIn: Set<String> = ["WL", "LL", "LM"]
+
+    private func remove(_ video: VideoItem) {
+        let model = AppModel.shared
+        Task {
+            do {
+                if playlistId == "LL" {
+                    try await model.api.removeLike(video.id)
+                } else {
+                    try await model.api.removeFromPlaylist(playlistId, videoId: video.id)
+                }
+                videos.removeAll { $0.id == video.id }
+            } catch {
+                model.messages.error(error.localizedDescription)
+            }
+        }
+    }
+
+    private func rename() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        Task {
+            do {
+                try await AppModel.shared.api.renamePlaylist(playlistId, title: name)
+                title = name
+                AppModel.shared.messages.show("Renamed.")
+            } catch {
+                AppModel.shared.messages.error(error.localizedDescription)
+            }
+        }
+    }
+
+    private func setPrivacy(_ privacy: PlaylistPrivacy) {
+        Task {
+            do {
+                try await AppModel.shared.api.setPlaylistPrivacy(playlistId, privacy)
+                AppModel.shared.messages.show("The playlist is \(privacy.label.lowercased()) now.")
+            } catch {
+                AppModel.shared.messages.error(error.localizedDescription)
+            }
+        }
+    }
+
+    private func delete() {
+        Task {
+            do {
+                try await AppModel.shared.api.deletePlaylist(playlistId)
+                AppModel.shared.messages.show("Playlist deleted.")
+                AppModel.shared.ui.goBack()
+            } catch {
+                AppModel.shared.messages.error(error.localizedDescription)
+            }
+        }
     }
 
     private func load() async {

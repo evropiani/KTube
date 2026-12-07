@@ -54,6 +54,13 @@ public actor InnerTube {
         }()
     }
 
+    /** Acts as another of the account's channels from now on (nil: its own). */
+    public func switchAccount(pageId: String?) {
+        session.chosenPageId = pageId ?? ""
+        session.delegatedSessionId = pageId
+        sessionObserver?(session)
+    }
+
     public func observeSession(_ observer: @escaping @Sendable (WebSession) -> Void) {
         sessionObserver = observer
     }
@@ -134,7 +141,11 @@ public actor InnerTube {
         }
         if session.isSignedIn {
             session.userSessionId = config.userSessionId ?? session.userSessionId
-            session.delegatedSessionId = config.delegatedSessionId
+            if let chosen = session.chosenPageId {
+                session.delegatedSessionId = chosen.isEmpty ? nil : chosen
+            } else {
+                session.delegatedSessionId = config.delegatedSessionId
+            }
             if let i = config.sessionIndex { session.sessionIndex = i }
         }
         bootstrapped = true

@@ -97,6 +97,26 @@ final class AccountStore {
             return
         } catch {}
         await loadSubscriptions()
+        await refreshNotifications()
+    }
+
+    /** Notifications not seen yet, for the bell. */
+    private(set) var unseenNotifications = 0
+
+    func refreshNotifications() async {
+        guard isSignedIn, let count = try? await model.api.unseenNotifications() else { return }
+        unseenNotifications = count
+    }
+
+    func markNotificationsSeen() {
+        unseenNotifications = 0
+    }
+
+    /** Acts as another of the account's channels (nil: its own), and reloads what depends on it. */
+    func switchChannel(pageId: String?) async {
+        await model.api.switchAccount(pageId: pageId)
+        await refreshInfo()
+        await refreshNotifications()
     }
 
     func loadSubscriptions() async {

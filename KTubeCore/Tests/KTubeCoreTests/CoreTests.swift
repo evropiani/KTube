@@ -128,4 +128,27 @@ final class CoreTests: XCTestCase {
         let b = [VideoItem(id: "b1", title: ""), VideoItem(id: "a1", title: ""), VideoItem(id: "b3", title: "")]
         XCTAssertEqual(LocalRecommendations.mix([a, b], watched: ["b1"]).map(\.id), ["a1", "a2", "b3"])
     }
+
+    func testCommentParams() {
+        // As youtube.js encodes them.
+        XCTAssertEqual(CommentParams.create(videoId: "dQw4w9WgXcQ"), "EgtkUXc0dzlXZ1hjUSoCCABQBw%3D%3D")
+        XCTAssertEqual(CommentParams.reply(videoId: "dQw4w9WgXcQ", commentId: "Ugx"), "EgtkUXc0dzlXZ1hjUSIDVWd4KgIIAFAH")
+    }
+
+    func testFeedbackTokensInMenus() throws {
+        let raw = """
+        {"videoRenderer": {"videoId": "abcdefghijk", "title": {"runs": [{"text": "A video"}]},
+          "menu": {"menuRenderer": {"items": [
+            {"menuServiceItemRenderer": {"text": {"runs": [{"text": "Kein Interesse"}]}, "icon": {"iconType": "NOT_INTERESTED"},
+              "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "TOKEN-NI"}}}},
+            {"menuServiceItemRenderer": {"text": {"runs": [{"text": "Kanal nicht empfehlen"}]}, "icon": {"iconType": "REMOVE"},
+              "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "TOKEN-DR"}}}}
+          ]}}}}
+        """
+        let json = try JSON(data: Data(raw.utf8))
+        let page = ItemExtractor.extract(json)
+        guard case .video(let video) = page.items.first else { return XCTFail("no video") }
+        XCTAssertEqual(video.notInterestedToken, "TOKEN-NI")
+        XCTAssertEqual(video.dontRecommendToken, "TOKEN-DR")
+    }
 }

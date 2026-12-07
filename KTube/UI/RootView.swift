@@ -104,13 +104,14 @@ struct MainUI: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardOpen = false }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             model.account.refreshCookiesIfDue()
+            Task { await model.account.refreshNotifications() }
         }
         .sheet(isPresented: Binding(get: { ui.showLogin }, set: { ui.showLogin = $0 })) {
             LoginView()
                 .environment(\.theme, theme)
         }
         .sheet(item: Binding(get: { ui.shortsComments }, set: { ui.shortsComments = $0 })) { target in
-            CommentsSheet(token: target.token)
+            CommentsSheet(token: target.token, videoId: target.videoId)
                 .environment(\.theme, theme)
                 .presentationDetents([.fraction(0.62), .large])
         }
@@ -118,6 +119,11 @@ struct MainUI: View {
             ShortsSheetView(sheet: sheet)
                 .environment(\.theme, theme)
                 .presentationDetents(sheet.kind == .menu ? Set<PresentationDetent>([.medium, .large]) : Set<PresentationDetent>([.large]))
+        }
+        .sheet(isPresented: Binding(get: { ui.switchChannelOpen }, set: { ui.switchChannelOpen = $0 })) {
+            SwitchChannelSheet()
+                .environment(\.theme, theme)
+                .presentationDetents([.medium, .large])
         }
         .sheet(item: Binding(get: { ui.saveToPlaylist }, set: { ui.saveToPlaylist = $0 })) { video in
             SaveToPlaylistSheet(video: video)
@@ -224,8 +230,9 @@ struct RouteView: View {
         case .playlist(let id): PlaylistScreen(playlistId: id)
         case .history: HistoryScreen()
         case .watchLater: WatchLaterScreen()
-        case .accountPlaylist(let id, _): PlaylistScreen(playlistId: id)
+        case .accountPlaylist(let id, _): PlaylistScreen(playlistId: id, owned: true)
         case .accountPlaylists: AccountPlaylistsScreen()
+        case .notifications: NotificationsScreen()
         case .accountHistory: AccountHistoryScreen()
         case .localSubscriptions: LocalSubscriptionsScreen()
         case .subscriptions: SubscriptionsScreen(asPage: true)

@@ -85,7 +85,14 @@ struct CommentsSheet: View {
     @Environment(\.theme) private var theme
     /** The comments to show; nil for the video in the player. */
     var token: String? = nil
+    /** The video they're under; nil for the video in the player. */
+    var videoId: String? = nil
     @State private var comments: [Comment] = []
+    @State private var createParams: String?
+    @State private var draft = ""
+    @State private var replyingTo: Comment?
+    @State private var posting = false
+    @FocusState private var composing: Bool
     @State private var continuation: String?
     @State private var count: String?
     @State private var sorts: [(title: String, token: String)] = []
@@ -133,7 +140,10 @@ struct CommentsSheet: View {
                             .padding(.top, 40)
                     }
                     ForEach(comments) { comment in
-                        CommentView(comment: comment)
+                        CommentView(comment: comment) { target in
+                            replyingTo = target
+                            composing = true
+                        }
                     }
                     if continuation != nil {
                         ProgressView()
@@ -144,9 +154,80 @@ struct CommentsSheet: View {
                 }
                 .padding(16)
             }
+            composer
         }
         .background(c.background)
         .task { await load(token ?? AppModel.shared.player.details?.commentsToken) }
+    }
+
+    /** "Add a comment…" at the bottom, signed in; with a reply, who it's to. */
+    @ViewBuilder
+    private var composer: some View {
+        let c = theme.colors
+        let model = AppModel.shared
+        if model.account.isSignedIn {
+            VStack(alignment: .leading, spacing: 6) {
+                if let replyingTo {
+                    HStack(spacing: 6) {
+                        Text("Replying to \(replyingTo.author)").font(KFont.labelMedium).foregroundStyle(c.ink3)
+                        Button { self.replyingTo = nil } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(c.ink3)
+                        }
+                        .accessibilityLabel("Cancel the reply")
+                    }
+                }
+                HStack(spacing: 10) {
+                    TextField(replyingTo == nil ? "Add a comment…" : "Add a reply…", text: $draft, axis: .vertical)
+                        .lineLimit(1...5)
+                        .focused($composing)
+                        .font(KFont.bodyMedium)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(c.glassStrong))
+                    Button(action: post) {
+                        if posting {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
+                                .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? c.ink3 : c.accent)
+                        }
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || posting)
+                    .accessibilityLabel("Post")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(c.background)
+            .overlay(alignment: .top) { Divider().overlay(c.line) }
+        }
+    }
+
+    private func post() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = AppModel.shared
+        guard !text.isEmpty, let video = videoId ?? model.player.video?.id else { return }
+        posting = true
+        let target = replyingTo
+        Task {
+            do {
+                if let target {
+                    try await model.api.replyToComment(videoId: video, commentId: target.id, text: text, params: target.replyParams)
+                    model.messages.show("Reply posted.")
+                } else {
+                    try await model.api.createComment(videoId: video, text: text, params: createParams)
+                    let mine = Comment(id: "local-\(UUID().uuidString)", author: model.account.info?.name ?? "You", authorAvatar: model.account.info?.avatar, text: text, publishedText: "just now")
+                    comments.insert(mine, at: 0)
+                    model.messages.show("Comment posted.")
+                }
+                draft = ""
+                replyingTo = nil
+                composing = false
+            } catch {
+                model.messages.error(error.localizedDescription)
+            }
+            posting = false
+        }
     }
 
     private func load(_ token: String?) async {
@@ -160,6 +241,7 @@ struct CommentsSheet: View {
             let page = try await AppModel.shared.api.comments(token)
             comments = page.comments
             continuation = page.continuation
+            if let params = page.createParams { createParams = params }
             if let text = page.countText { count = text.replacingOccurrences(of: " Comments", with: "") }
             if sorts.isEmpty { sorts = page.sortTokens }
             // The first page of a video's comments is only the header: fetch the comments themselves.
@@ -167,6 +249,7 @@ struct CommentsSheet: View {
                 let more = try await AppModel.shared.api.comments(next)
                 comments = more.comments
                 continuation = more.continuation
+                if let params = more.createParams { createParams = params }
                 if sorts.isEmpty { sorts = more.sortTokens }
                 if count == nil, let text = more.countText { count = text.replacingOccurrences(of: " Comments", with: "") }
             }
@@ -192,6 +275,9 @@ private struct CommentView: View {
     @Environment(\.theme) private var theme
     let comment: Comment
     var isReply = false
+    /** Starts a reply to this comment (or, for a reply, to its thread). */
+    var onReply: (Comment) -> Void = { _ in }
+    @State private var liked: Bool?
     @State private var replies: [Comment] = []
     @State private var repliesToken: String?
     @State private var showingReplies = false
@@ -221,11 +307,23 @@ private struct CommentView: View {
                 LinkedText(text: comment.text)
                     .font(KFont.bodyMedium)
                     .foregroundStyle(c.ink)
-                HStack(spacing: 14) {
-                    Label(comment.likesText ?? "", systemImage: "hand.thumbsup")
-                        .labelStyle(.titleAndIcon)
+                HStack(spacing: 16) {
+                    let isLiked = liked ?? comment.isLiked
+                    Button(action: toggleLike) {
+                        Label(isLiked ? (comment.likesTextLiked ?? comment.likesText ?? "") : (comment.likesText ?? ""),
+                              systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .labelStyle(.titleAndIcon)
+                            .foregroundStyle(isLiked ? c.accent : c.ink3)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isLiked ? "Unlike" : "Like")
                     if comment.isHearted {
                         Image(systemName: "heart.fill").foregroundStyle(Color(argb: 0xE5322D))
+                    }
+                    if AppModel.shared.account.isSignedIn {
+                        Button("Reply") { onReply(comment) }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(c.ink3)
                     }
                 }
                 .font(KFont.labelSmall)
@@ -250,7 +348,8 @@ private struct CommentView: View {
                     if showingReplies {
                         VStack(alignment: .leading, spacing: 14) {
                             ForEach(replies) { reply in
-                                CommentView(comment: reply, isReply: true)
+                                // A reply to a reply goes into the same thread, as in YouTube.
+                                CommentView(comment: reply, isReply: true) { _ in onReply(comment) }
                             }
                             if loadingReplies {
                                 ProgressView()
@@ -265,6 +364,25 @@ private struct CommentView: View {
                 }
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    private func toggleLike() {
+        let model = AppModel.shared
+        let isLiked = liked ?? comment.isLiked
+        guard let action = isLiked ? comment.unlikeAction : comment.likeAction else {
+            model.messages.show(model.account.isSignedIn ? "YouTube doesn't let this comment be liked." : "Sign in to YouTube (Settings → Account) to like comments.")
+            return
+        }
+        Haptics.tap()
+        liked = !isLiked
+        Task {
+            do {
+                try await model.api.performCommentAction(action)
+            } catch {
+                liked = isLiked
+                model.messages.error(error.localizedDescription)
+            }
         }
     }
 

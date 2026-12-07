@@ -547,7 +547,7 @@ private struct ShortActions: View {
             }
             ShortButton(icon: "text.bubble.fill", title: details?.commentsCountText ?? "Comments") {
                 if let token = details?.commentsToken {
-                    model.ui.shortsComments = CommentsTarget(token: token)
+                    model.ui.shortsComments = CommentsTarget(token: token, videoId: video.id)
                 } else {
                     model.messages.show("Comments are off for this Short, or still loading.")
                 }
@@ -704,5 +704,6 @@ private struct ShortsLayerView: UIViewRepresentable {
 /** The comments of a Short, opened from its button. */
 struct CommentsTarget: Identifiable, Equatable {
     let token: String
+    var videoId: String?
     var id: String { token }
 }

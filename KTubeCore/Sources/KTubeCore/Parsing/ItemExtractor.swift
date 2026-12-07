@@ -105,6 +105,40 @@ public enum ItemExtractor {
     }
 
     public static func parse(key: String, _ r: JSON, playlistId: String? = nil) -> FeedItem? {
+        guard let item = parseItem(key: key, r, playlistId: playlistId) else { return nil }
+        // "Not interested" / "Don't recommend channel", which the menus only have signed in.
+        switch item {
+        case .video(var video):
+            addFeedback(r, to: &video)
+            return .video(video)
+        case .short(var video):
+            addFeedback(r, to: &video)
+            return .short(video)
+        default:
+            return item
+        }
+    }
+
+    /**
+     * The feedback tokens in an item's menu. The menu items are told apart by
+     * their icon, which doesn't change with the language, or else by the
+     * English or German title.
+     */
+    static func addFeedback(_ r: JSON, to video: inout VideoItem) {
+        let entries = r.findAll("menuServiceItemRenderer", limit: 20) + r.findAll("listItemViewModel", limit: 20)
+        for entry in entries {
+            guard let token = entry.find("feedbackEndpoint")["feedbackToken"].string else { continue }
+            let icon = (entry[path: "icon", "iconType"].string ?? entry.find("clientResource")["imageName"].string ?? "").uppercased()
+            let title = (entry["text"].text ?? entry[path: "title", "content"].string ?? "").lowercased()
+            if icon.contains("NOT_INTERESTED") || title.contains("not interested") || title.contains("kein interesse") {
+                video.notInterestedToken = token
+            } else if icon == "REMOVE" || icon.contains("REMOVE_CIRCLE") || title.contains("recommend") || title.contains("nicht empfehlen") {
+                video.dontRecommendToken = token
+            }
+        }
+    }
+
+    private static func parseItem(key: String, _ r: JSON, playlistId: String?) -> FeedItem? {
         switch key {
         case "videoRenderer", "compactVideoRenderer", "gridVideoRenderer", "playlistVideoRenderer",
              "playlistPanelVideoRenderer", "videoWithContextRenderer":

@@ -75,6 +75,64 @@ extension InnerTube {
     }
 }
 
+// --------------------------------------------------------------- comments --
+
+extension InnerTube {
+    /** Posts a comment under [videoId]. [params] from the comments page if it had them. */
+    public func createComment(videoId: String, text: String, params: String? = nil) async throws {
+        _ = try await signedInPost("comment/create_comment", [
+            "createCommentParams": params ?? CommentParams.create(videoId: videoId),
+            "commentText": text,
+        ])
+    }
+
+    /** Replies to a comment. */
+    public func replyToComment(videoId: String, commentId: String, text: String, params: String? = nil) async throws {
+        _ = try await signedInPost("comment/create_comment_reply", [
+            "createReplyParams": params ?? CommentParams.reply(videoId: videoId, commentId: commentId),
+            "commentText": text,
+        ])
+    }
+
+    /** Likes or un-likes a comment, with the command YouTube gave for it. */
+    public func performCommentAction(_ action: String) async throws {
+        _ = try await signedInPost("comment/perform_comment_action", ["actions": [action]])
+    }
+}
+
+/** The params youtube.com sends with a new comment or reply, for when the page didn't give them. */
+public enum CommentParams {
+    /** { 2: video id, 5: { 1: 0 }, 10: 7 } */
+    public static func create(videoId: String) -> String {
+        var inner = Proto()
+        inner.varint(1, 0)
+        var message = Proto()
+        message.bytes(2, Array(videoId.utf8))
+        message.bytes(5, inner.bytes)
+        message.varint(10, 7)
+        return encode(message)
+    }
+
+    /** { 2: video id, 4: comment id, 5: { 1: 0 }, 10: 7 } */
+    public static func reply(videoId: String, commentId: String) -> String {
+        var inner = Proto()
+        inner.varint(1, 0)
+        var message = Proto()
+        message.bytes(2, Array(videoId.utf8))
+        message.bytes(4, Array(commentId.utf8))
+        message.bytes(5, inner.bytes)
+        message.varint(10, 7)
+        return encode(message)
+    }
+
+    static func encode(_ proto: Proto) -> String {
+        let base64 = Data(proto.bytes).base64EncodedString()
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-_.!~*'()")
+        return base64.addingPercentEncoding(withAllowedCharacters: allowed) ?? base64
+    }
+}
+
 extension AccountParser {
     /** playlist/get_add_to_playlist, in its older renderer shape or the newer view-model one. */
     public static func playlistChoices(_ json: JSON) -> [PlaylistChoice] {
@@ -98,5 +156,115 @@ extension AccountParser {
             }
         }
         return choices
+    }
+}
+
+// ---------------------------------------------------------- notifications --
+
+/** A notification from the bell: a new upload, a reply, a mention. */
+public struct NotificationItem: Identifiable, Sendable, Equatable {
+    public var id: String
+    public var text: String
+    public var time: String?
+    /** The channel's picture. */
+    public var avatar: URL?
+    /** The video's thumbnail, when it's about a video. */
+    public var thumbnail: URL?
+    public var videoId: String?
+    public var channelId: String?
+    public var read: Bool
+
+    public init(id: String, text: String, time: String? = nil, avatar: URL? = nil, thumbnail: URL? = nil, videoId: String? = nil, channelId: String? = nil, read: Bool = false) {
+        self.id = id
+        self.text = text
+        self.time = time
+        self.avatar = avatar
+        self.thumbnail = thumbnail
+        self.videoId = videoId
+        self.channelId = channelId
+        self.read = read
+    }
+}
+
+public struct NotificationsPage: Sendable {
+    public var items: [NotificationItem]
+    public var continuation: String?
+}
+
+/** One of the channels the signed-in account can act as. */
+public struct AccountChoice: Identifiable, Sendable, Equatable {
+    public var id: String { pageId ?? "primary" }
+    public var name: String
+    public var handle: String?
+    public var avatar: URL?
+    /** The brand account's page id; nil for the account's own channel. */
+    public var pageId: String?
+    public var selected: Bool
+}
+
+extension InnerTube {
+    /** The bell's notifications, newest first. */
+    public func notifications() async throws -> NotificationsPage {
+        let json = try await signedInPost("notification/get_notification_menu", ["notificationsMenuRequestType": "NOTIFICATIONS_MENU_REQUEST_TYPE_INBOX"])
+        return AccountParser.notifications(json)
+    }
+
+    public func notificationsContinuation(_ token: String) async throws -> NotificationsPage {
+        let json = try await signedInPost("notification/get_notification_menu", ["ctoken": token])
+        return AccountParser.notifications(json)
+    }
+
+    /** How many notifications haven't been seen. */
+    public func unseenNotifications() async throws -> Int {
+        let json = try await signedInPost("notification/get_unseen_count", [:])
+        return json["unseenCount"].int ?? json.find("unseenCount").int ?? 0
+    }
+
+    /** The account's channels (its own and any brand accounts). */
+    public func accountChoices() async throws -> [AccountChoice] {
+        let json = try await signedInPost("account/accounts_list", [
+            "requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER",
+            "callCircumstance": "SWITCHING_USERS_FULL",
+        ])
+        return AccountParser.accountChoices(json)
+    }
+
+}
+
+extension AccountParser {
+    public static func notifications(_ json: JSON) -> NotificationsPage {
+        let items = json.findAll("notificationRenderer").compactMap { n -> NotificationItem? in
+            guard let text = n["shortMessage"].text else { return nil }
+            let endpoint = n["navigationEndpoint"]
+            return NotificationItem(
+                id: n["notificationId"].string ?? n["trackingParams"].string ?? text,
+                text: text,
+                time: n["sentTimeText"].text,
+                avatar: Thumbnails.best(n[path: "thumbnail", "thumbnails"]),
+                thumbnail: Thumbnails.best(n[path: "videoThumbnail", "thumbnails"]),
+                videoId: endpoint.find("watchEndpoint")["videoId"].string,
+                channelId: endpoint.find("browseEndpoint")["browseId"].string,
+                read: n["read"].bool ?? false
+            )
+        }
+        let continuation = json.find("continuationItemRenderer").find("token").string
+        return NotificationsPage(items: items, continuation: continuation)
+    }
+
+    public static func accountChoices(_ json: JSON) -> [AccountChoice] {
+        json.findAll("accountItem").compactMap { item in
+            guard let name = item["accountName"].text else { return nil }
+            var pageId: String?
+            for token in item.find("selectActiveIdentityEndpoint")["supportedTokens"].array {
+                if let id = token[path: "pageIdToken", "pageId"].string { pageId = id }
+            }
+            return AccountChoice(
+                name: name,
+                handle: item["channelHandle"].text ?? item["accountByline"].text,
+                avatar: Thumbnails.best(item[path: "accountPhoto", "thumbnails"]),
+                pageId: pageId,
+                selected: item["isSelected"].bool ?? false
+            )
+        }
     }
 }

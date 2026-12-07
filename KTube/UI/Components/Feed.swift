@@ -96,11 +96,13 @@ final class FeedModel {
 @MainActor
 func visibleItems(_ items: [FeedItem], settings: Settings) -> [FeedItem] {
     let library = AppModel.shared.library
+    let hidden = AppModel.shared.ui.hiddenVideos
     return items.filter { item in
         switch item {
-        case .short:
-            return !settings.hideShorts
+        case .short(let v):
+            return !settings.hideShorts && !hidden.contains(v.id)
         case .video(let v):
+            if hidden.contains(v.id) { return false }
             if settings.hideShorts, v.isShort { return false }
             if settings.hideWatched, (library.progress(v.id) ?? v.watchedFraction ?? 0) > 0.9 { return false }
             return true
@@ -618,6 +620,16 @@ struct VideoMenuItems: View {
         Button { model.share(video) } label: { Label("Share", systemImage: "square.and.arrow.up") }
         if let channel = video.channelId {
             Button { model.openChannel(channel) } label: { Label("Go to Channel", systemImage: "person.crop.square") }
+        }
+        if let token = video.notInterestedToken {
+            Button { model.sendFeedback(token, hiding: video.id, done: "You'll see fewer videos like this.") } label: {
+                Label("Not Interested", systemImage: "hand.thumbsdown")
+            }
+        }
+        if let token = video.dontRecommendToken {
+            Button { model.sendFeedback(token, hiding: video.id, done: "YouTube won't recommend this channel.") } label: {
+                Label("Don't Recommend Channel", systemImage: "nosign")
+            }
         }
         if model.library.progress(video.id) != nil {
             Button(role: .destructive) { model.library.removeFromHistory(video.id) } label: { Label("Remove from History", systemImage: "trash") }

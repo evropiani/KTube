@@ -41,6 +41,7 @@ enum Route: Hashable {
     case subscriptions
     case settings
     case settingsPage(SettingsPage)
+    case notifications
 }
 
 enum SettingsPage: String, Hashable, CaseIterable {
@@ -66,6 +67,8 @@ final class UIState {
     var cardsOpen = false
     /** "Link with TV code". */
     var tvLinkOpen = false
+    /** The account's channels, to act as another. */
+    var switchChannelOpen = false
     var shareItem: ShareItem?
     /** The Shorts player opened from a feed, over everything. */
     var shortsViewer: ShortsLaunch?
@@ -74,6 +77,8 @@ final class UIState {
     var shortsSheet: ShortsSheet?
     /** The "Save to playlist" sheet, for a video or a Short. */
     var saveToPlaylist: VideoItem?
+    /** Videos taken out of the feeds with "Not interested" (this run of the app). */
+    var hiddenVideos: Set<String> = []
     /** Where the tab bar (and what rides above it) begins, from the top of the screen. */
     var barTop: CGFloat?
 
@@ -86,6 +91,14 @@ final class UIState {
     func push(_ route: Route) {
         var p = path(for: tab)
         p.append(route)
+        paths[tab] = p
+    }
+
+    /** Back one page in the tab on screen. */
+    func goBack() {
+        var p = path(for: tab)
+        guard !p.isEmpty else { return }
+        p.removeLast()
         paths[tab] = p
     }
 
@@ -155,6 +168,19 @@ final class AppModel {
     func open(_ route: Route) {
         if player.presentation == .expanded { player.minimize() }
         ui.push(route)
+    }
+
+    /** "Not interested" and the like: tells YouTube, and the video leaves the feeds. */
+    func sendFeedback(_ token: String, hiding id: String, done: String) {
+        Task {
+            do {
+                try await api.feedback(token)
+                ui.hiddenVideos.insert(id)
+                messages.show(done)
+            } catch {
+                messages.error(error.localizedDescription)
+            }
+        }
     }
 
     func openChannel(_ id: String?) {

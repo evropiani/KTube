@@ -127,6 +127,11 @@ private struct AccountSettings: View {
                         if let handle = account.info?.handle { Text(handle).font(KFont.labelMedium).foregroundStyle(c.ink3) }
                     }
                 }
+                Button {
+                    model.ui.switchChannelOpen = true
+                } label: {
+                    Label("Switch channel", systemImage: "person.2.crop.square.stack")
+                }
                 Button("Sign Out", role: .destructive) { confirmSignOut = true }
             } else {
                 Button {

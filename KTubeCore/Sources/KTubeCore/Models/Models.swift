@@ -22,6 +22,9 @@ public struct VideoItem: Codable, Hashable, Identifiable, Sendable {
     public var watchedFraction: Double?
     /** The playlist it was listed in, so playback can continue through it. */
     public var playlistId: String?
+    /** The menu's "Not interested" and "Don't recommend channel" (signed-in feeds). */
+    public var notInterestedToken: String? = nil
+    public var dontRecommendToken: String? = nil
 
     public init(
         id: String,
@@ -252,6 +255,15 @@ public struct Comment: Identifiable, Hashable, Sendable {
     public var isPinned: Bool
     public var isHearted: Bool
     public var isCreator: Bool
+    /** The account has liked it (signed in). */
+    public var isLiked = false
+    /** The count once the account's own like is in. */
+    public var likesTextLiked: String?
+    /** YouTube's own commands for liking and un-liking it (signed in). */
+    public var likeAction: String?
+    public var unlikeAction: String?
+    /** YouTube's params for replying to it (signed in). */
+    public var replyParams: String?
 
     public init(id: String, author: String, authorAvatar: URL? = nil, authorChannelId: String? = nil, text: String, publishedText: String? = nil, likesText: String? = nil, replyCount: Int = 0, repliesToken: String? = nil, isPinned: Bool = false, isHearted: Bool = false, isCreator: Bool = false) {
         self.id = id
@@ -276,6 +288,8 @@ public struct CommentsPage: Sendable {
     public var countText: String?
     /** Tokens to re-sort the first page: Top and Newest. */
     public var sortTokens: [(title: String, token: String)]
+    /** YouTube's params for a new comment (signed in). */
+    public var createParams: String?
 
     public init(comments: [Comment] = [], continuation: String? = nil, countText: String? = nil, sortTokens: [(title: String, token: String)] = []) {
         self.comments = comments

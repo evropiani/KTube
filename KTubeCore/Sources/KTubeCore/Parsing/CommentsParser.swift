@@ -9,11 +9,13 @@ public enum CommentsParser {
     public static func parse(_ json: JSON) -> CommentsPage {
         var entities: [String: JSON] = [:]
         var toolbarStates: [String: JSON] = [:]
+        var surfaces: [String: JSON] = [:]
         for mutation in json[path: "frameworkUpdates", "entityBatchUpdate", "mutations"].array {
             guard let key = mutation["entityKey"].string else { continue }
             let payload = mutation["payload"]
             if payload["commentEntityPayload"].exists { entities[key] = payload["commentEntityPayload"] }
             if payload["engagementToolbarStateEntityPayload"].exists { toolbarStates[key] = payload["engagementToolbarStateEntityPayload"] }
+            if payload["engagementToolbarSurfaceEntityPayload"].exists { surfaces[key] = payload["engagementToolbarSurfaceEntityPayload"] }
         }
 
         var page = CommentsPage()
@@ -28,6 +30,7 @@ public enum CommentsParser {
             if item["commentsHeaderRenderer"].exists {
                 let header = item["commentsHeaderRenderer"]
                 page.countText = header["countText"].text
+                page.createParams = header.find("createCommentEndpoint")["createCommentParams"].string
                 page.sortTokens = header.find("subMenuItems").array.compactMap { entry in
                     guard let title = entry["title"].string,
                           let token = entry.find("continuationCommand")["token"].string else { return nil }
@@ -35,7 +38,7 @@ public enum CommentsParser {
                 }
             } else if item["commentThreadRenderer"].exists {
                 let thread = item["commentThreadRenderer"]
-                var comment = viewModelComment(thread[path: "commentViewModel", "commentViewModel"], entities: entities, toolbarStates: toolbarStates)
+                var comment = viewModelComment(thread[path: "commentViewModel", "commentViewModel"], entities: entities, toolbarStates: toolbarStates, surfaces: surfaces)
                     ?? classicComment(thread[path: "comment", "commentRenderer"])
                 if comment != nil {
                     let replies = thread[path: "replies", "commentRepliesRenderer"]
@@ -49,7 +52,7 @@ public enum CommentsParser {
                 }
             } else if item["commentViewModel"].exists {
                 // Replies come as bare view models.
-                if let c = viewModelComment(item["commentViewModel"], entities: entities, toolbarStates: toolbarStates) {
+                if let c = viewModelComment(item["commentViewModel"], entities: entities, toolbarStates: toolbarStates, surfaces: surfaces) {
                     page.comments.append(c)
                 }
             } else if item["commentRenderer"].exists {
@@ -61,14 +64,15 @@ public enum CommentsParser {
         return page
     }
 
-    static func viewModelComment(_ model: JSON, entities: [String: JSON], toolbarStates: [String: JSON]) -> Comment? {
+    static func viewModelComment(_ model: JSON, entities: [String: JSON], toolbarStates: [String: JSON], surfaces: [String: JSON] = [:]) -> Comment? {
         guard model.exists, let key = model["commentKey"].string, let entity = entities[key] else { return nil }
         let properties = entity["properties"]
         let author = entity["author"]
         let toolbar = entity["toolbar"]
         let state = model["toolbarStateKey"].string.flatMap { toolbarStates[$0] }
         let likes = toolbar["likeCountNotliked"].string?.trimmingCharacters(in: .whitespaces)
-        return Comment(
+        let surface = model["toolbarSurfaceKey"].string.flatMap { surfaces[$0] } ?? .null
+        var comment = Comment(
             id: properties["commentId"].string ?? model["commentId"].string ?? key,
             author: author["displayName"].string ?? "",
             authorAvatar: author["avatarThumbnailUrl"].string.flatMap(Thumbnails.fixURL),
@@ -81,6 +85,13 @@ public enum CommentsParser {
             isHearted: state?["heartState"].string == "TOOLBAR_HEART_STATE_HEARTED",
             isCreator: author["isCreator"].bool ?? false
         )
+        comment.isLiked = state?["likeState"].string == "TOOLBAR_LIKE_STATE_LIKED"
+        let liked = toolbar["likeCountLiked"].string?.trimmingCharacters(in: .whitespaces)
+        comment.likesTextLiked = (liked?.isEmpty ?? true) ? nil : liked
+        comment.likeAction = surface["likeCommand"].find("performCommentActionEndpoint")["action"].string
+        comment.unlikeAction = surface["unlikeCommand"].find("performCommentActionEndpoint")["action"].string
+        comment.replyParams = surface["replyCommand"].find("createReplyParams").string
+        return comment
     }
 
     static func classicComment(_ r: JSON) -> Comment? {

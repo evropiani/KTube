@@ -13,7 +13,10 @@ struct LibraryScreen: View {
         let account = model.account
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                BrandBar { AccountButton() }
+                BrandBar {
+                NotificationsButton()
+                AccountButton()
+            }
                 AccountCard()
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
