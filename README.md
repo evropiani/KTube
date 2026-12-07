@@ -23,12 +23,21 @@ and you can download them or save clips.
   again (or down to close it); double-tap the sides to skip, keep tapping to
   skip further; press and hold for 2× speed; pinch to fill the screen; turn
   the phone sideways for full screen.
+- **Shorts** in their own tab, full screen and swiped through like in
+  YouTube, loaded ahead so they start at once and sharp, with the Shorts menu:
+  the sound's other Shorts, captions, audio language, speed, quality and
+  auto-scroll.
+- **Dubbed videos play in their original language**, or the one you pick.
+- **The player's extras:** a queue, a sleep timer, end screens and info cards,
+  "most replayed", live chat, ambient mode, and Watch on TV with a TV code.
 - **Sign in (optional)** on Google's own page for your feed, subscriptions,
-  playlists, likes and Watch Later. Without an account, KTube builds a home
-  feed on the phone from what you watch and the channels you follow.
-- Comments, chapters, captions (with translation), playlists, search filters,
-  history and Watch Later kept on the phone, Kinema's look with liquid glass on
-  iOS 26 and four app icons.
+  playlists, likes, comments, notifications and Watch Later, and to switch
+  between your channels. Without an account, KTube builds a home feed on the
+  phone from what you watch and the channels you follow.
+- Comments, chapters, captions (translated into any language, in the size you
+  like), playlists, channel posts, hashtags, voice search, search filters,
+  Restricted Mode, history and Watch Later kept on the phone, Kinema's look
+  with liquid glass on iOS 26 and four app icons.
 
 ## Install
 
