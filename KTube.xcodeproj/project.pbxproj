@@ -206,7 +206,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.ktube.ios;
 				PRODUCT_NAME = KTube;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -238,7 +238,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.ktube.ios;
 				PRODUCT_NAME = KTube;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

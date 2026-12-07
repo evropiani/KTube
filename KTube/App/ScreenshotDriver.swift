@@ -114,6 +114,9 @@ enum ScreenshotDriver {
             "duration=\(Int(player.duration))",
             "aspect=\(String(format: "%.2f", Double(player.videoAspect)))",
             "hls=\(player.stream?.hlsURL != nil)",
+            "rewritten=\(HLSRewriter.isRewritten(player.player.currentItem))",
+            "size=\(Int(player.player.currentItem?.presentationSize.width ?? 0))x\(Int(player.player.currentItem?.presentationSize.height ?? 0))",
+            "bitrate=\(Int((player.player.currentItem?.accessLog()?.events.last?.indicatedBitrate ?? 0) / 1000))k",
             "client=\(player.stream?.client.name ?? "-")",
             "formats=\(player.stream?.formats.count ?? 0)",
             "related=\(player.details?.related.count ?? -1)",
@@ -136,6 +139,8 @@ enum ScreenshotDriver {
             "current=\(id)",
             "ready=\(shorts.ready)",
             "time=\(Int(shorts.time))",
+            "prepared=\(shorts.prepared.count)",
+            "frames=\(shorts.frames.count)",
             "details=\(shorts.details[id] != nil)",
             "error=\(shorts.errors[id] ?? shorts.feedError ?? "-")",
         ].joined(separator: " ")

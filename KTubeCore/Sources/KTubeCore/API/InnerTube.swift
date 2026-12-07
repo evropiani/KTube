@@ -35,6 +35,8 @@ public actor InnerTube {
     private var bootstrapped = false
     /** The visitor id playback uses: never the signed-in browser's, so watching isn't tied to it. */
     private var playbackVisitor: String?
+    /** The client whose streams YouTube last handed over, and when: its next answers needn't be checked. */
+    private var trustedStreams: (client: String, at: Date)?
 
     public init(session: WebSession = WebSession(), urlSession: URLSession? = nil) {
         self.session = session
@@ -58,6 +60,7 @@ public actor InnerTube {
         session = newSession
         bootstrapped = false
         playbackVisitor = nil
+        trustedStreams = nil
     }
 
     /**
@@ -247,7 +250,16 @@ public actor InnerTube {
                     if info.isLive { return info }
                     // YouTube may refuse the streams it just listed (403), to some
                     // networks and some clients: then the next client is asked.
-                    if await streamsAnswer(info) { return info }
+                    // Once a client's streams came through, its next answers are
+                    // trusted for a few minutes, which saves a round trip per video.
+                    if let trusted = trustedStreams, trusted.client == client.name, Date().timeIntervalSince(trusted.at) < 300 {
+                        return info
+                    }
+                    if await streamsAnswer(info) {
+                        trustedStreams = (client.name, Date())
+                        return info
+                    }
+                    if trustedStreams?.client == client.name { trustedStreams = nil }
                     lastError = InnerTubeError.unplayable(InnerTubeError.withheld)
                     if firstError == nil { firstError = lastError }
                     continue
@@ -270,6 +282,11 @@ public actor InnerTube {
             throw InnerTubeError.unplayable(InnerTubeError.botCheck)
         }
         throw error
+    }
+
+    /** The streams of a trusted client failed to play after all: check the next answers again. */
+    public func distrustStreams() {
+        trustedStreams = nil
     }
 
     /**

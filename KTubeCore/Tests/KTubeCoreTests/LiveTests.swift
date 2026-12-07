@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import KTubeCore
 
 /**
@@ -30,6 +33,19 @@ final class LiveTests: XCTestCase {
                 print("player", id, "failed:", error.localizedDescription)
             }
         }
+    }
+
+    func testPlayerManifest() async throws {
+        let info = try await api.player("dQw4w9WgXcQ")
+        let url = try XCTUnwrap(info.hlsURL)
+        let (data, _) = try await URLSession.shared.data(from: url)
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        let before = HLSMaster.variants(text)
+        let after = HLSMaster.variants(HLSMaster.preferring(text, maxShortSide: 1080))
+        print("manifest first before", before.first.map { "\($0.width)x\($0.height) \($0.codecs)" } ?? "-", "after", after.first.map { "\($0.width)x\($0.height) \($0.codecs)" } ?? "-")
+        XCTAssertEqual(before.count, after.count)
+        XCTAssertEqual(after.first?.shortSide, 1080)
+        XCTAssertTrue(after.first?.isH264 ?? false)
     }
 
     func testShorts() async throws {

@@ -11,9 +11,10 @@ struct ShortsLaunch: Identifiable, Equatable {
 }
 
 /**
- * One Shorts feed and its player: the Shorts in order, the one on screen
- * playing on a loop, the next ones' streams and details fetched ahead.
- * The Shorts tab has one; the viewer opened from a feed has its own.
+ * One Shorts feed and its players: the Shorts in order, the one on screen
+ * playing on a loop, the ones either side of it loaded in players of their
+ * own, so a swipe only has to press play, as in YouTube's app. The Shorts
+ * tab has one; the viewer opened from a feed has its own.
  */
 @MainActor
 @Observable
@@ -24,25 +25,25 @@ final class ShortsModel {
     private(set) var feedError: String?
     /** The Short on screen. */
     private(set) var currentId: String?
-    /** Its picture has started, so the thumbnail can go. */
+    /** The Short on screen has started playing. */
     private(set) var ready = false
     private(set) var paused = false
     private(set) var boosted = false
     private(set) var time: Double = 0
     private(set) var duration: Double = 0
-    /** Upright videos fill the screen; wide ones are shown whole. */
-    private(set) var upright = true
     private(set) var errors: [String: String] = [:]
     private(set) var details: [String: VideoDetails] = [:]
+    /** The Shorts that have a player, so their page can show its picture. */
+    private(set) var prepared: Set<String> = []
+    /** The Shorts whose first frame is on show, so their thumbnail can go. */
+    private(set) var frames: Set<String> = []
+    /** Upright videos fill the screen; wide ones are shown whole. */
+    private(set) var orientation: [String: Bool] = [:]
 
-    let player = AVQueuePlayer()
-    @ObservationIgnored private var looper: AVPlayerLooper?
+    @ObservationIgnored private var slots: [String: ShortSlot] = [:]
     @ObservationIgnored private var streams: [String: StreamInfo] = [:]
+    @ObservationIgnored private var inflight: [String: Task<StreamInfo, Error>] = [:]
     @ObservationIgnored private var fetching: Set<String> = []
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
-    @ObservationIgnored private var timeObserver: Any?
-    @ObservationIgnored private var statusObservation: NSKeyValueObservation?
-    @ObservationIgnored private var sizeObservation: NSKeyValueObservation?
     @ObservationIgnored private var active = false
     @ObservationIgnored private var startedFeed = false
     @ObservationIgnored private var recorded: Set<String> = []
@@ -51,18 +52,6 @@ final class ShortsModel {
     /** [launch] nil: the Shorts tab's own feed. */
     init(launch: ShortsLaunch? = nil) {
         self.launch = launch
-        player.isMuted = false
-        player.actionAtItemEnd = .advance
-        player.automaticallyWaitsToMinimizeStalling = true
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] time in
-            MainActor.assumeIsolated { self?.tick(time) }
-        }
-        statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-            let playing = player.timeControlStatus == .playing
-            Task { @MainActor in
-                if playing { self?.ready = true }
-            }
-        }
         if let launch {
             videos = unique(launch.videos)
             currentId = videos[safe: launch.start]?.id ?? videos.first?.id
@@ -135,34 +124,61 @@ final class ShortsModel {
 
     // ------------------------------------------------------------- playback --
 
+    /** The player of a Short loaded ahead or on screen, for its page's picture. */
+    func player(for id: String) -> AVPlayer? {
+        prepared.contains(id) ? slots[id]?.player : nil
+    }
+
+    func isUpright(_ id: String) -> Bool { orientation[id] ?? true }
+
+    /** A page's picture layer has (or no longer has) a frame to show. */
+    func setFrame(_ id: String, _ on: Bool) {
+        if on { frames.insert(id) } else { frames.remove(id) }
+    }
+
+    private var currentPlayer: AVPlayer? {
+        guard let currentId, let slot = slots[currentId], slot.player.currentItem != nil else { return nil }
+        return slot.player
+    }
+
     /** On screen or not: only a Short that's seen plays. */
     func setActive(_ on: Bool) {
         guard on != active else { return }
         active = on
         if on {
             AppModel.shared.player.pause()
-            if let currentId {
-                if looper == nil || playingId != currentId { show(currentId) } else if !paused { player.play() }
-            }
+            show(currentId)
         } else {
-            player.pause()
+            for slot in slots.values { slot.player.pause() }
         }
     }
 
-    @ObservationIgnored private var playingId: String?
-
-    /** The pager settled on [id]: play it from the start. */
+    /**
+     * The pager is settling on [id] (called as the finger lifts, and again
+     * when the page comes to rest): play it from the start, and load the
+     * ones either side of it.
+     */
     func show(_ id: String?) {
         guard let id else { return }
-        if currentId != id { currentId = id }
+        if currentId != id {
+            currentId = id
+            ready = false
+            paused = false
+            boosted = false
+            time = 0
+            duration = durationOf(id)
+        }
         guard active else { return }
-        if playingId == id, looper != nil { return }
-        stopPlayback()
-        playingId = id
-        paused = false
-        boosted = false
-        loadTask = Task { [weak self] in await self?.load(id) }
-        prefetch(after: id)
+        // Everything else stops, and starts over when it's back on screen.
+        for (key, slot) in slots where key != id {
+            slot.player.pause()
+            slot.player.rate = 0
+            if slot.player.currentTime().seconds > 0.05 { slot.player.seek(to: .zero) }
+            slot.player.currentItem?.preferredForwardBufferDuration = Self.preloadBuffer
+        }
+        arrange(around: id)
+        if let slot = slots[id] { play(slot) }
+        prefetchDetails(around: id)
         if let index = videos.firstIndex(where: { $0.id == id }), index >= videos.count - 4 {
             Task { await loadMore() }
         }
@@ -171,109 +187,231 @@ final class ShortsModel {
     func retry(_ id: String) {
         errors[id] = nil
         streams[id] = nil
-        playingId = nil
+        drop(id)
         show(id)
+        if slots[id] == nil { prepare(id) }
     }
 
-    private func load(_ id: String) async {
+    /** How much of a Short loaded ahead is fetched before it's on screen. */
+    private static let preloadBuffer: TimeInterval = 3
+
+    /** Keeps players for the Short on screen, the one before and the next one or two; frees the rest. */
+    private func arrange(around id: String) {
+        guard let index = videos.firstIndex(where: { $0.id == id }) else {
+            if slots[id] == nil, errors[id] == nil { prepare(id) }
+            return
+        }
+        let ahead = AppModel.shared.metered ? 1 : 2
+        var wanted = [id]
+        for step in 1...ahead { if let next = videos[safe: index + step]?.id { wanted.append(next) } }
+        if let previous = videos[safe: index - 1]?.id { wanted.append(previous) }
+        for key in Array(slots.keys) where !wanted.contains(key) { drop(key) }
+        for key in wanted where slots[key] == nil && errors[key] == nil { prepare(key) }
+        // One more ahead: only its stream links, so its player starts quickly too.
+        if let further = videos[safe: index + ahead + 1]?.id, streams[further] == nil {
+            Task { _ = try? await stream(further) }
+        }
+    }
+
+    private func prepare(_ id: String, plain: Bool = false, retried: Bool = false) {
+        let slot = ShortSlot(id: id)
+        slot.plain = plain
+        slot.retried = retried
+        slots[id] = slot
+        slot.task = Task { [weak self] in await self?.load(slot) }
+    }
+
+    private func drop(_ id: String) {
+        slots.removeValue(forKey: id)?.tearDown()
+        prepared.remove(id)
+        frames.remove(id)
+    }
+
+    private func load(_ slot: ShortSlot) async {
+        let id = slot.id
         do {
             let info = try await stream(id)
-            guard !Task.isCancelled, playingId == id else { return }
-            let options: [String: Any] = [AVURLAssetHTTPUserAgentKey: info.client.streamUserAgent]
-            let item: AVPlayerItem
-            if let hls = info.hlsURL {
-                item = AVPlayerItem(asset: AVURLAsset(url: hls, options: options))
-            } else if let muxed = info.bestMuxed {
-                item = AVPlayerItem(asset: AVURLAsset(url: muxed.url, options: options))
-            } else {
-                throw PlayerError.unplayable(InnerTubeError.withheld)
+            guard !Task.isCancelled, slots[id] === slot else { return }
+            let item = try makeItem(info, plain: slot.plain)
+            item.preferredForwardBufferDuration = id == currentId ? 0 : Self.preloadBuffer
+            item.startsOnFirstEligibleVariant = true
+            if info.duration > 0 { slot.duration = info.duration }
+            observe(item, in: slot)
+            slot.player.replaceCurrentItem(with: item)
+            prepared.insert(id)
+            if id == currentId {
+                if duration == 0 { duration = slot.duration }
+                play(slot)
             }
-            item.preferredForwardBufferDuration = 4
-            if info.duration > 0 { duration = info.duration }
-            looper = AVPlayerLooper(player: player, templateItem: item)
-            sizeObservation = item.observe(\.presentationSize, options: [.new]) { [weak self] item, _ in
-                let size = item.presentationSize
-                Task { @MainActor in
-                    guard size.width > 0, size.height > 0 else { return }
-                    self?.upright = size.height >= size.width * 1.2
-                }
-            }
-            try? AVAudioSession.sharedInstance().setActive(true)
-            player.rate = 1
-            player.play()
-            record(id)
         } catch {
-            guard !Task.isCancelled, playingId == id else { return }
+            guard !Task.isCancelled, slots[id] === slot else { return }
             errors[id] = error.localizedDescription
         }
     }
 
+    /** What the setting asks for on this network. */
+    private var quality: VideoQuality {
+        let settings = AppModel.shared.settings.settings
+        return AppModel.shared.metered ? settings.cellularQuality : settings.quality
+    }
+
+    private func makeItem(_ info: StreamInfo, plain: Bool) throws -> AVPlayerItem {
+        let agent = info.client.streamUserAgent
+        if let hls = info.hlsURL {
+            if plain { return AVPlayerItem(asset: HLSRewriter.plainAsset(for: hls, userAgent: agent)) }
+            let q = quality
+            // Start as sharp as the setting allows (Auto: 1080p, 720p on mobile data);
+            // a fixed setting is also the most it may climb to.
+            let start = q == .auto ? (AppModel.shared.metered ? 720 : 1080) : q.rawValue
+            let asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, dropAbove: q == .auto ? nil : q.rawValue, userAgent: agent)
+            return AVPlayerItem(asset: asset)
+        }
+        if let muxed = info.bestMuxed {
+            return AVPlayerItem(asset: HLSRewriter.plainAsset(for: muxed.url, userAgent: agent))
+        }
+        throw PlayerError.unplayable(InnerTubeError.withheld)
+    }
+
+    private func observe(_ item: AVPlayerItem, in slot: ShortSlot) {
+        let id = slot.id
+        slot.observations.append(item.observe(\.status, options: [.new]) { [weak self, weak slot] item, _ in
+            guard item.status == .failed else { return }
+            let message = item.error?.localizedDescription
+            Task { @MainActor in
+                guard let slot else { return }
+                self?.failed(id, slot: slot, message: message)
+            }
+        })
+        slot.observations.append(item.observe(\.presentationSize, options: [.new]) { [weak self] item, _ in
+            let size = item.presentationSize
+            Task { @MainActor in
+                guard size.width > 0, size.height > 0 else { return }
+                self?.orientation[id] = size.height >= size.width * 1.2
+            }
+        })
+        slot.observations.append(slot.player.observe(\.timeControlStatus, options: [.new]) { [weak self, weak slot] player, _ in
+            let playing = player.timeControlStatus == .playing
+            Task { @MainActor in
+                guard let self, let slot, playing, self.currentId == id, self.slots[id] === slot else { return }
+                self.ready = true
+                self.record(id)
+            }
+        })
+        slot.endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self, weak slot] _ in
+            MainActor.assumeIsolated {
+                guard let slot else { return }
+                self?.finished(id, slot: slot)
+            }
+        }
+        slot.timeObserver = slot.player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self, weak slot] time in
+            MainActor.assumeIsolated {
+                guard let slot else { return }
+                self?.tick(id, slot: slot, time: time)
+            }
+        }
+    }
+
+    /** The Short on screen plays, if it's loaded; otherwise it plays as soon as it is. */
+    private func play(_ slot: ShortSlot) {
+        guard slot.id == currentId, active, let item = slot.player.currentItem else { return }
+        item.preferredForwardBufferDuration = 0
+        guard !paused else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        slot.player.playImmediately(atRate: boosted ? 2 : 1)
+    }
+
+    /** At the end a Short starts over, as in YouTube. */
+    private func finished(_ id: String, slot: ShortSlot) {
+        guard slots[id] === slot else { return }
+        slot.player.seek(to: .zero)
+        if id == currentId, active, !paused { slot.player.play() }
+    }
+
+    private func failed(_ id: String, slot: ShortSlot, message: String?) {
+        guard slots[id] === slot else { return }
+        let rewritten = HLSRewriter.isRewritten(slot.player.currentItem)
+        drop(id)
+        if rewritten, !slot.plain {
+            // Played as YouTube sent it, without KTube's reordering.
+            prepare(id, plain: true, retried: slot.retried)
+        } else if !slot.retried {
+            // Fresh links, checked again before they're trusted.
+            streams[id] = nil
+            Task {
+                await AppModel.shared.api.distrustStreams()
+                prepare(id, plain: slot.plain, retried: true)
+                if id == currentId { show(id) }
+            }
+            return
+        } else {
+            errors[id] = (message ?? "").contains("403") ? InnerTubeError.withheld : "This Short stopped loading."
+        }
+        if id == currentId { show(id) }
+    }
+
+    private func tick(_ id: String, slot: ShortSlot, time: CMTime) {
+        guard id == currentId, slots[id] === slot else { return }
+        let seconds = time.seconds
+        guard seconds.isFinite else { return }
+        self.time = seconds
+        if let item = slot.player.currentItem, item.duration.isNumeric {
+            let total = item.duration.seconds
+            if total.isFinite, total > 0 {
+                slot.duration = total
+                duration = total
+            }
+        }
+        if seconds > 0.05, slot.player.timeControlStatus == .playing, !ready { ready = true }
+    }
+
+    private func durationOf(_ id: String) -> Double {
+        slots[id]?.duration ?? streams[id]?.duration ?? 0
+    }
+
     private func stream(_ id: String) async throws -> StreamInfo {
         if let cached = streams[id], (cached.expiresAt ?? .distantFuture) > Date().addingTimeInterval(60) { return cached }
-        let info = try await AppModel.shared.api.player(id)
+        // A fetch already running for it (a prefetch) is waited for, not repeated.
+        if let running = inflight[id] { return try await running.value }
+        let task = Task { try await AppModel.shared.api.player(id) }
+        inflight[id] = task
+        defer { inflight[id] = nil }
+        let info = try await task.value
         streams[id] = info
         return info
     }
 
-    /** The next two Shorts' streams and details, so swiping on starts at once. */
-    private func prefetch(after id: String) {
+    /** The details (channel, likes, comments) of the Short on screen and the next two. */
+    private func prefetchDetails(around id: String) {
         guard let index = videos.firstIndex(where: { $0.id == id }) else { return }
-        let ids = videos[index...].prefix(3).map(\.id)
-        for (offset, next) in ids.enumerated() {
-            if details[next] == nil, !fetching.contains("d" + next) {
-                fetching.insert("d" + next)
-                Task { [weak self] in
-                    let result = try? await AppModel.shared.api.next(videoId: next)
-                    guard let self else { return }
-                    details[next] = result
-                    fetching.remove("d" + next)
-                    // Its title is known now: it can go into the history.
-                    if playingId == next, looper != nil { record(next) }
-                }
-            }
-            if offset > 0, streams[next] == nil, !fetching.contains(next) {
-                fetching.insert(next)
-                Task { [weak self] in
-                    _ = try? await self?.stream(next)
-                    self?.fetching.remove(next)
-                }
+        for next in videos[index...].prefix(3).map(\.id) where details[next] == nil && !fetching.contains(next) {
+            fetching.insert(next)
+            Task { [weak self] in
+                let result = try? await AppModel.shared.api.next(videoId: next)
+                guard let self else { return }
+                details[next] = result
+                fetching.remove(next)
+                // Its title is known now: it can go into the history.
+                if currentId == next, ready { record(next) }
             }
         }
     }
 
     private func stopPlayback() {
-        loadTask?.cancel()
-        looper?.disableLooping()
-        looper = nil
-        sizeObservation = nil
-        player.removeAllItems()
-        playingId = nil
+        for key in Array(slots.keys) { drop(key) }
         ready = false
         time = 0
         duration = 0
-        upright = true
-    }
-
-    private func tick(_ time: CMTime) {
-        let seconds = time.seconds
-        guard seconds.isFinite else { return }
-        self.time = seconds
-        if let item = player.currentItem, item.duration.isNumeric {
-            let total = item.duration.seconds
-            if total.isFinite, total > 0 { duration = total }
-        }
-        if seconds > 0.05, player.timeControlStatus == .playing { ready = true }
     }
 
     func togglePause() {
-        guard looper != nil else { return }
+        guard let player = currentPlayer else { return }
         paused.toggle()
-        if paused { player.pause() } else { player.play() }
+        if paused { player.pause() } else { player.playImmediately(atRate: boosted ? 2 : 1) }
         Haptics.tap()
     }
 
     func boost(_ on: Bool) {
-        guard looper != nil, on != boosted else { return }
+        guard let player = currentPlayer, on != boosted else { return }
         boosted = on
         if on {
             paused = false
@@ -285,7 +423,7 @@ final class ShortsModel {
     }
 
     func seek(to fraction: Double) {
-        guard duration > 0 else { return }
+        guard duration > 0, let player = currentPlayer else { return }
         let target = CMTime(seconds: max(0, min(duration - 0.1, fraction * duration)), preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         time = target.seconds
@@ -314,9 +452,40 @@ final class ShortsModel {
     func shutdown() {
         setActive(false)
         stopPlayback()
+    }
+}
+
+/** One Short made ready to play: a player of its own, loaded ahead of the swipe. */
+@MainActor
+final class ShortSlot {
+    let id: String
+    let player = AVPlayer()
+    var task: Task<Void, Never>?
+    var observations: [NSKeyValueObservation] = []
+    var endObserver: NSObjectProtocol?
+    var timeObserver: Any?
+    var duration: Double = 0
+    /** KTube's reordered playlist failed once: YouTube's own link is used. */
+    var plain = false
+    /** Fresh links were fetched once already. */
+    var retried = false
+
+    init(id: String) {
+        self.id = id
+        player.actionAtItemEnd = .none
+        player.automaticallyWaitsToMinimizeStalling = true
+        player.allowsExternalPlayback = false
+    }
+
+    func tearDown() {
+        task?.cancel()
+        observations = []
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         if let timeObserver { player.removeTimeObserver(timeObserver) }
+        endObserver = nil
         timeObserver = nil
-        statusObservation = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
     }
 }
 

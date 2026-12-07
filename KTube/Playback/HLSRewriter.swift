@@ -1,0 +1,112 @@
+import AVFoundation
+import Foundation
+
+/**
+ * Hands AVPlayer YouTube's HLS master playlist with the version KTube wants
+ * to start with at the top (see HLSMaster). Only the master playlist comes
+ * through here, under a scheme of KTube's own; the versions' playlists and
+ * the video itself are plain links to YouTube that AVPlayer fetches as usual.
+ *
+ * AirPlay can't follow a scheme of KTube's own, so what's sent to a TV uses
+ * YouTube's link as it is (see `plainAsset`).
+ */
+final class HLSRewriter: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
+    static let shared = HLSRewriter()
+    static let scheme = "ktube-hls"
+
+    private struct Entry {
+        let url: URL
+        let maxShortSide: Int?
+        let dropAbove: Int?
+        let userAgent: String
+    }
+
+    private let queue = DispatchQueue(label: "ktube.hls-rewriter")
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+    private var tasks: [ObjectIdentifier: URLSessionDataTask] = [:]
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.timeoutIntervalForRequest = 15
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    /**
+     * An asset that starts on the best H.264 version up to [maxShortSide]
+     * (nil: 1080p), without the versions above [dropAbove] if given.
+     */
+    func asset(for url: URL, maxShortSide: Int?, dropAbove: Int? = nil, userAgent: String) -> AVURLAsset {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false), components.scheme == "https" else {
+            return Self.plainAsset(for: url, userAgent: userAgent)
+        }
+        components.scheme = Self.scheme
+        guard let custom = components.url else { return Self.plainAsset(for: url, userAgent: userAgent) }
+        lock.withLock {
+            // Stream links are good for hours; only the latest few are worth keeping.
+            if entries.count > 64 { entries.removeAll() }
+            entries[custom.absoluteString] = Entry(url: url, maxShortSide: maxShortSide, dropAbove: dropAbove, userAgent: userAgent)
+        }
+        let asset = AVURLAsset(url: custom, options: [AVURLAssetHTTPUserAgentKey: userAgent])
+        asset.resourceLoader.setDelegate(self, queue: queue)
+        return asset
+    }
+
+    static func plainAsset(for url: URL, userAgent: String) -> AVURLAsset {
+        AVURLAsset(url: url, options: [AVURLAssetHTTPUserAgentKey: userAgent])
+    }
+
+    static func isRewritten(_ item: AVPlayerItem?) -> Bool {
+        (item?.asset as? AVURLAsset)?.url.scheme == scheme
+    }
+
+    // ---------------------------------------------------- the resource loader --
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
+        guard let url = loadingRequest.request.url, url.scheme == Self.scheme,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        components.scheme = "https"
+        guard let real = components.url else { return false }
+        let entry = lock.withLock { entries[url.absoluteString] }
+        var request = URLRequest(url: entry?.url ?? real)
+        if let agent = entry?.userAgent { request.setValue(agent, forHTTPHeaderField: "User-Agent") }
+        let key = ObjectIdentifier(loadingRequest)
+        let task = session.dataTask(with: request) { [weak self] data, response, error in
+            self?.queue.async {
+                guard let self else { return }
+                self.lock.withLock { _ = self.tasks.removeValue(forKey: key) }
+                guard !loadingRequest.isCancelled, !loadingRequest.isFinished else { return }
+                if let error {
+                    loadingRequest.finishLoading(with: error)
+                    return
+                }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200, let data else {
+                    loadingRequest.finishLoading(with: NSError(domain: NSURLErrorDomain, code: status == 403 ? NSURLErrorNoPermissionsToReadFile : NSURLErrorBadServerResponse, userInfo: [NSLocalizedDescriptionKey: "YouTube answered \(status)."]))
+                    return
+                }
+                var body = data
+                if let text = String(data: data, encoding: .utf8), HLSMaster.isMaster(text) {
+                    body = Data(HLSMaster.preferring(text, maxShortSide: entry?.maxShortSide, dropAbove: entry?.dropAbove).utf8)
+                }
+                if let info = loadingRequest.contentInformationRequest {
+                    info.contentType = "public.m3u-playlist"
+                    info.contentLength = Int64(body.count)
+                    info.isByteRangeAccessSupported = false
+                }
+                loadingRequest.dataRequest?.respond(with: body)
+                loadingRequest.finishLoading()
+            }
+        }
+        lock.withLock { tasks[key] = task }
+        task.resume()
+        return true
+    }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
+        let task = lock.withLock { tasks.removeValue(forKey: ObjectIdentifier(loadingRequest)) }
+        task?.cancel()
+    }
+}

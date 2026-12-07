@@ -77,6 +77,8 @@ final class PlayerModel {
     @ObservationIgnored private var hideControlsTask: Task<Void, Never>?
     @ObservationIgnored private var lastRecorded: Double = -100
     @ObservationIgnored private var retried = false
+    /** KTube's reordered playlist is skipped: it failed, or AirPlay needs YouTube's own link. */
+    @ObservationIgnored private var plainHLS = false
     @ObservationIgnored private var played: [String] = []
     @ObservationIgnored private var deviceTurnedLandscape = false
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
@@ -123,6 +125,7 @@ final class PlayerModel {
         captionTrack = nil
         loopRange = nil
         retried = false
+        plainHLS = false
         boosted = false
         zoomToFill = false
         lastRecorded = -100
@@ -200,8 +203,20 @@ final class PlayerModel {
     private func makeItem(_ info: StreamInfo) async -> AVPlayerItem? {
         let options: [String: Any] = [AVURLAssetHTTPUserAgentKey: info.client.streamUserAgent]
         if let hls = info.hlsURL {
-            let item = AVPlayerItem(asset: AVURLAsset(url: hls, options: options))
+            let agent = info.client.streamUserAgent
+            let asset: AVURLAsset
+            if plainHLS || player.isExternalPlaybackActive {
+                asset = HLSRewriter.plainAsset(for: hls, userAgent: agent)
+            } else {
+                // Start as sharp as the setting allows (Auto: 1080p, 720p on mobile
+                // data) instead of at YouTube's first-listed 240p.
+                let q = effectiveQuality
+                let start = q == .auto ? (model.metered ? 720 : 1080) : q.rawValue
+                asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, userAgent: agent)
+            }
+            let item = AVPlayerItem(asset: asset)
             item.preferredForwardBufferDuration = 0
+            item.startsOnFirstEligibleVariant = true
             return item
         }
         let maxHeight = effectiveQuality.rawValue > 0 ? effectiveQuality.rawValue : 1080
@@ -370,8 +385,9 @@ final class PlayerModel {
             item.preferredMaximumResolution = .zero
             item.preferredPeakBitRate = 0
         } else {
-            let height = CGFloat(q.rawValue)
-            item.preferredMaximumResolution = CGSize(width: ceil(height * 16 / 9) + 2, height: height + 2)
+            // A square box, so an upright video's 1080×1920 counts as the 1080p it is.
+            let side = ceil(CGFloat(q.rawValue) * 16 / 9) + 2
+            item.preferredMaximumResolution = CGSize(width: side, height: side)
             item.preferredPeakBitRate = 0
         }
     }
@@ -632,6 +648,22 @@ final class PlayerModel {
                 self.updateNowPlaying()
             }
         })
+        observations.append(player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] player, _ in
+            let external = player.isExternalPlaybackActive
+            DispatchQueue.main.async { self?.externalPlaybackChanged(external) }
+        })
+    }
+
+    /**
+     * AirPlay sends the TV the stream's link, and a TV can't open KTube's
+     * reordered playlist: the video goes on from where it was with YouTube's own.
+     */
+    private func externalPlaybackChanged(_ external: Bool) {
+        guard external, !plainHLS, HLSRewriter.isRewritten(player.currentItem), let video else { return }
+        plainHLS = true
+        let position = time
+        loadTask?.cancel()
+        loadTask = Task { await load(video, playlistId: queue?.id, startAt: position) }
     }
 
     private func observe(_ item: AVPlayerItem) {
@@ -663,12 +695,21 @@ final class PlayerModel {
     }
 
     private func itemFailed(_ message: String?) {
+        // KTube's reordered playlist didn't work: play YouTube's as it is.
+        if !plainHLS, HLSRewriter.isRewritten(player.currentItem), let video {
+            plainHLS = true
+            let position = time
+            loadTask?.cancel()
+            loadTask = Task { await load(video, playlistId: queue?.id, startAt: position) }
+            return
+        }
         // Stream links expire after a few hours: fetch new ones once, and carry on where it was.
         if !retried, let video, !playingOffline {
             retried = true
             let position = time
             loadTask?.cancel()
             loadTask = Task {
+                await model.api.distrustStreams()
                 await load(video, playlistId: queue?.id, startAt: position)
             }
             return

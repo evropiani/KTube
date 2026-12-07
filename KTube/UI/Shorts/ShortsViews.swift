@@ -257,6 +257,14 @@ final class ShortsPagerController: UIViewController, UICollectionViewDataSource,
         if index >= ids.count - 3 { Task { await shorts.loadMore() } }
     }
 
+    /** The finger lifts: the page it will come to rest on starts at once, while it slides in. */
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard lastSize.height > 0 else { return }
+        let index = Int((targetContentOffset.pointee.y / lastSize.height).rounded())
+        guard let id = ids[safe: max(0, min(ids.count - 1, index))] else { return }
+        shorts.show(id)
+    }
+
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle() }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -297,18 +305,22 @@ private struct ShortPage: View {
         let isCurrent = shorts.currentId == id
         let shown = shorts.video(id) ?? video
         let error = shorts.errors[id]
+        let framed = shorts.frames.contains(id)
         ZStack {
-            // The picture: the first frame until the video runs. In an overlay, so
-            // its own size never stretches the page.
+            // The picture: the thumbnail until the video's first frame is there.
+            // In an overlay, so its own size never stretches the page.
             Color.black
                 .overlay {
                     RemoteImage(url: video.thumbnail ?? ShortsParser.frame(id), pixelSize: 720)
-                        .opacity(isCurrent && shorts.ready ? 0 : 1)
+                        .opacity(framed ? 0 : 1)
                 }
                 .clipped()
-            if isCurrent {
-                ShortsLayerView(player: shorts.player, fill: shorts.upright)
-                    .opacity(shorts.ready ? 1 : 0)
+            // Shorts loaded ahead show their first frame already while they're swiped in.
+            if let player = shorts.player(for: id) {
+                ShortsLayerView(player: player, fill: shorts.isUpright(id)) { ready in
+                    shorts.setFrame(id, ready)
+                }
+                .opacity(framed ? 1 : 0)
             }
             // Taps pause, a press and hold plays at 2×.
             Color.clear
@@ -336,6 +348,7 @@ private struct ShortPage: View {
             }
             if isCurrent, !shorts.ready, error == nil {
                 ProgressView().tint(.white).allowsHitTesting(false)
+                    .opacity(framed ? 0 : 1)
             }
             if let error {
                 ShortError(message: error) { shorts.retry(id) }
@@ -349,7 +362,7 @@ private struct ShortPage: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: shorts.paused)
-        .animation(.easeOut(duration: 0.2), value: shorts.ready)
+        .animation(.easeOut(duration: 0.15), value: framed)
     }
 
     private func pressing(_ down: Bool) {
@@ -573,24 +586,46 @@ private struct ShortProgress: View {
 private struct ShortsLayerView: UIViewRepresentable {
     let player: AVPlayer
     let fill: Bool
+    /** Whether the layer has a frame to show. */
+    let onReady: (Bool) -> Void
 
     final class LayerView: UIView {
         override static var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+        var observation: NSKeyValueObservation?
+        var onReady: ((Bool) -> Void)?
+
+        func watch() {
+            observation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+                let ready = layer.isReadyForDisplay
+                DispatchQueue.main.async { self?.onReady?(ready) }
+            }
+        }
     }
 
     func makeUIView(context: Context) -> LayerView {
         let view = LayerView()
         view.backgroundColor = .clear
         view.isUserInteractionEnabled = false
+        view.onReady = onReady
         view.playerLayer.player = player
         view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        view.watch()
         return view
     }
 
     func updateUIView(_ view: LayerView, context: Context) {
-        if view.playerLayer.player !== player { view.playerLayer.player = player }
+        view.onReady = onReady
+        if view.playerLayer.player !== player {
+            view.playerLayer.player = player
+            view.watch()
+        }
         view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+    }
+
+    static func dismantleUIView(_ view: LayerView, coordinator: ()) {
+        view.observation = nil
+        view.playerLayer.player = nil
     }
 }
 
