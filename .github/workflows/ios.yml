@@ -1,0 +1,121 @@
+name: iOS
+
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Tools
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Core tests
+        id: tests
+        continue-on-error: true
+        run: swift test --package-path KTubeCore 2>&1 | tee tests.log | grep -E "error:|failed|passed|Executed" ; exit ${PIPESTATUS[0]}
+        shell: bash
+
+      - name: Build (simulator, debug)
+        if: github.ref != 'refs/heads/main'
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project KTube.xcodeproj \
+            -scheme KTube \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Build unsigned IPA (release)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project KTube.xcodeproj \
+            -scheme KTube \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/KTube.app out/Payload/
+          (cd out && zip -qry KTube.ipa Payload)
+          ls -lh out/KTube.ipa
+
+      - name: Fail when core tests failed
+        if: steps.tests.outcome == 'failure'
+        run: exit 1
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            build.log
+            tests.log
+          if-no-files-found: ignore
+
+      - name: Upload IPA artifact
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: KTube-ipa
+          path: out/KTube.ipa
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(grep -m1 "MARKETING_VERSION" KTube.xcodeproj/project.pbxproj | sed -E 's/.*= ([^;]+);/\1/')
+          TAG="v${VERSION}"
+          NOTES_FILE=".github/release-notes/v${VERSION}.md"
+          if [ ! -f "$NOTES_FILE" ]; then
+            NOTES_FILE=$(mktemp)
+            printf '%s\n' \
+              "KTube ${VERSION}." \
+              "" \
+              "## Install" \
+              "" \
+              "Download **KTube.ipa** below and install it with Sideloadly (Windows, Mac), AltStore or SideStore. Step by step: https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/INSTALL.md" \
+              > "$NOTES_FILE"
+          fi
+          cp "$NOTES_FILE" notes.md
+          printf '\n_Build %s, commit %s._\n' "${{ github.run_number }}" "${GITHUB_SHA::7}" >> notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/KTube.ipa --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" out/KTube.ipa --title "KTube ${VERSION}" --notes-file notes.md --target "$GITHUB_SHA"
+          fi

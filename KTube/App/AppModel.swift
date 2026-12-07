@@ -1,0 +1,252 @@
+import Foundation
+import Network
+import Observation
+import SwiftUI
+
+enum MainTab: String, CaseIterable, Hashable {
+    case home, subscriptions, library, downloads, search
+
+    static let bar: [MainTab] = [.home, .subscriptions, .library, .downloads]
+
+    var label: String {
+        switch self {
+        case .home: return "Home"
+        case .subscriptions: return "Subscriptions"
+        case .library: return "You"
+        case .downloads: return "Downloads"
+        case .search: return "Search"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .home: return "house.fill"
+        case .subscriptions: return "play.square.stack.fill"
+        case .library: return "person.crop.circle.fill"
+        case .downloads: return "arrow.down.circle.fill"
+        case .search: return "magnifyingglass"
+        }
+    }
+}
+
+enum Route: Hashable {
+    case channel(String)
+    case playlist(String)
+    case history
+    case watchLater
+    case accountPlaylist(String, String)
+    case accountPlaylists
+    case accountHistory
+    case localSubscriptions
+    case settings
+    case settingsPage(SettingsPage)
+}
+
+enum SettingsPage: String, Hashable, CaseIterable {
+    case account, appearance, playback, sponsorBlock, content, downloads, privacy, about
+}
+
+/** What's on screen: the tab, each tab's pages, the sheets. */
+@MainActor
+@Observable
+final class UIState {
+    var tab: MainTab = .home
+    var previousTab: MainTab = .home
+    var paths: [MainTab: [Route]] = [:]
+    var searchQuery = ""
+    var submittedQuery = ""
+    var showLogin = false
+    var commentsOpen = false
+    var descriptionOpen = false
+    var downloadVideo: VideoItem?
+    var clipOpen = false
+    var playerSettingsOpen = false
+    var shareItem: ShareItem?
+
+    func path(for tab: MainTab) -> [Route] { paths[tab] ?? [] }
+    func setPath(_ path: [Route], for tab: MainTab) { paths[tab] = path }
+
+    func push(_ route: Route) {
+        var p = path(for: tab)
+        p.append(route)
+        paths[tab] = p
+    }
+
+    func selectDownloads() { select(.downloads) }
+
+    func select(_ newTab: MainTab) {
+        if newTab == tab {
+            // Tapping the tab you're on goes back to its start.
+            paths[newTab] = []
+        } else {
+            if tab != .search { previousTab = tab }
+            tab = newTab
+        }
+    }
+}
+
+struct ShareItem: Identifiable {
+    let id = UUID()
+    let items: [Any]
+}
+
+/** The app's object graph, built once. */
+@MainActor
+@Observable
+final class AppModel {
+    static let shared = AppModel()
+
+    let settings = SettingsStore()
+    let messages = UiMessages()
+    let ui = UIState()
+    let library = LibraryStore()
+    let api: InnerTube
+    @ObservationIgnored private(set) lazy var account = AccountStore(model: self)
+    @ObservationIgnored private(set) lazy var downloads = DownloadManager(model: self)
+    @ObservationIgnored private(set) lazy var player = PlayerModel(model: self)
+    @ObservationIgnored private(set) lazy var clips = ClipExporter(model: self)
+
+    /** True on mobile data or a hotspot, where streams are kept smaller. */
+    private(set) var metered = false
+    private let monitor = NWPathMonitor()
+
+    private init() {
+        var session = WebSession()
+        session.gl = UserDefaults.standard.string(forKey: "ktube.region") ?? Locale.current.region?.identifier ?? "US"
+        api = InnerTube(session: session)
+        _ = (account, downloads, player, clips)
+        monitor.pathUpdateHandler = { [weak self] path in
+            let expensive = path.isExpensive || path.isConstrained
+            Task { @MainActor in self?.metered = expensive }
+        }
+        monitor.start(queue: DispatchQueue(label: "ktube.network"))
+        Task { await api.updateRegion(gl: settings.settings.region) }
+        account.restore()
+    }
+
+    func setRegion(_ code: String) {
+        settings.update { $0.region = code }
+        Task { await api.updateRegion(gl: code) }
+    }
+
+    // --------------------------------------------------------- navigation --
+
+    func open(_ route: Route) {
+        if player.presentation == .expanded { player.minimize() }
+        ui.push(route)
+    }
+
+    func openChannel(_ id: String?) {
+        guard let id, !id.isEmpty else { return }
+        open(.channel(id))
+    }
+
+    func play(_ video: VideoItem, playlistId: String? = nil, startAt: Double? = nil) {
+        player.play(video, playlistId: playlistId, startAt: startAt)
+    }
+
+    func playPlaylist(_ playlist: PlaylistItem, shuffle: Bool = false) {
+        if let first = playlist.firstVideoId {
+            player.play(VideoItem(id: first, title: playlist.title, channelName: playlist.channelName), playlistId: playlist.id, shuffle: shuffle)
+        } else {
+            Task {
+                do {
+                    let page = try await api.playlist(playlist.id)
+                    var videos = page.feed.videos
+                    if shuffle { videos.shuffle() }
+                    guard let first = videos.first else { return }
+                    player.play(first, playlistId: playlist.id, shuffle: shuffle)
+                } catch {
+                    messages.error(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /** Opens a link: a video plays, a channel or playlist opens, anything else is searched. */
+    func handle(link: String) -> Bool {
+        guard let target = Links.parse(link) else { return false }
+        switch target {
+        case .video(let id, let start, let list):
+            play(VideoItem(id: id, title: ""), playlistId: list, startAt: start.map(Double.init))
+        case .playlist(let id):
+            open(.playlist(id))
+        case .channel(let id):
+            open(.channel(id))
+        case .search(let q):
+            ui.select(.search)
+            ui.searchQuery = q
+            ui.submittedQuery = q
+        case .unresolved(let url):
+            Task {
+                switch try? await api.resolve(url) {
+                case .channel(let id)?: open(.channel(id))
+                case .playlist(let id)?: open(.playlist(id))
+                case .video(let id, let start)?: play(VideoItem(id: id, title: ""), startAt: start.map(Double.init))
+                case nil: messages.error("KTube couldn't open that link.")
+                }
+            }
+        }
+        return true
+    }
+
+    /** Runs the search typed in the bar; a pasted link opens what it points at instead. */
+    func submitSearch(_ text: String? = nil) {
+        let q = (text ?? ui.searchQuery).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        if text != nil { ui.searchQuery = q }
+        if (q.contains("youtu") || q.contains("://")) && !q.contains(" "), handle(link: q) {
+            return
+        }
+        library.recordSearch(q)
+        ui.submittedQuery = q
+    }
+
+    func share(_ video: VideoItem, at seconds: Int? = nil) {
+        ui.shareItem = ShareItem(items: [Links.share(videoId: video.id, at: seconds)])
+    }
+
+    // ------------------------------------------------------ subscriptions --
+
+    /** Subscribed, on the account when signed in, on the phone otherwise. */
+    func isSubscribed(_ channelId: String, accountState: Bool? = nil) -> Bool {
+        if account.isSignedIn, let accountState { return accountState }
+        if account.isSignedIn { return account.subscribedIds.contains(channelId) }
+        return library.isSubscribed(channelId)
+    }
+
+    func toggleSubscription(_ channel: ChannelItem, currentlySubscribed: Bool) async -> Bool {
+        if account.isSignedIn {
+            do {
+                if currentlySubscribed {
+                    try await api.unsubscribe(channel.id)
+                    account.subscribedIds.remove(channel.id)
+                } else {
+                    try await api.subscribe(channel.id)
+                    account.subscribedIds.insert(channel.id)
+                }
+                Haptics.success()
+                return !currentlySubscribed
+            } catch {
+                messages.error(error.localizedDescription)
+                return currentlySubscribed
+            }
+        }
+        library.toggleSubscription(channel)
+        Haptics.success()
+        return library.isSubscribed(channel.id)
+    }
+
+    // --------------------------------------------------------- watch later --
+
+    func toggleWatchLater(_ video: VideoItem) {
+        let adding = !library.isInWatchLater(video.id)
+        library.toggleWatchLater(video)
+        messages.show(adding ? "Saved to Watch Later" : "Removed from Watch Later", .success)
+        if account.isSignedIn {
+            Task {
+                if adding { try? await api.addToWatchLater(video.id) } else { try? await api.removeFromWatchLater(video.id) }
+            }
+        }
+    }
+}

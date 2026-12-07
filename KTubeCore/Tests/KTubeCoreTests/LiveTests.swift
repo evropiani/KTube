@@ -1,0 +1,164 @@
+import XCTest
+@testable import KTubeCore
+
+/**
+ * Against YouTube itself: run with KTUBE_LIVE=1. They check that the parsers
+ * still understand what YouTube sends today.
+ */
+final class LiveTests: XCTestCase {
+    var api: InnerTube!
+
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["KTUBE_LIVE"] == "1", "live tests are off")
+        api = InnerTube()
+    }
+
+    func testBootstrap() async throws {
+        await api.bootstrap()
+        let session = await api.session
+        print("client version", session.clientVersion, "visitor", session.visitorData?.prefix(12) ?? "-")
+        XCTAssertNotNil(session.visitorData)
+        XCTAssertTrue(session.clientVersion.hasPrefix("2."))
+    }
+
+    func testPlayer() async throws {
+        let info = try await api.player("dQw4w9WgXcQ")
+        print("player", info.client.name, info.hlsURL != nil, info.formats.count, info.captions.count, info.storyboard?.width ?? 0, info.duration)
+        XCTAssertNotNil(info.hlsURL)
+        XCTAssertGreaterThan(info.duration, 200)
+        XCTAssertFalse(info.captions.isEmpty)
+        XCTAssertNotNil(info.storyboard)
+        let pair = info.downloadPair(maxHeight: 720)
+        print("download pair", pair.video?.itag ?? 0, pair.video?.qualityLabel ?? "", pair.audio?.itag ?? 0)
+        XCTAssertEqual(pair.video?.height, 720)
+        XCTAssertNotNil(pair.audio)
+        print("heights", info.downloadHeights)
+    }
+
+    func testNext() async throws {
+        let d = try await api.next(videoId: "dQw4w9WgXcQ")
+        print("title", d.title, "|", d.viewsText ?? "-", "|", d.shortViewsText ?? "-", "|", d.dateText ?? "-", "|", d.relativeDateText ?? "-", "| likes", d.likesText ?? "-")
+        print("channel", d.channel?.title ?? "-", d.channel?.id ?? "-", d.channel?.subscribersText ?? "-", d.channel?.handle ?? "-")
+        print("related", d.related.count, d.relatedContinuation != nil, "comments token", d.commentsToken != nil, "chapters", d.chapters.count)
+        for item in d.related.prefix(4) { print("  ", item.id, item.video?.title ?? "", "|", item.video?.subtitle ?? "", "|", item.video?.durationText ?? "") }
+        XCTAssertFalse(d.title.isEmpty)
+        XCTAssertNotNil(d.channel)
+        XCTAssertGreaterThan(d.related.count, 5)
+        XCTAssertNotNil(d.commentsToken)
+        XCTAssertFalse(d.description.isEmpty)
+        let comments = try await api.comments(d.commentsToken!)
+        print("comments", comments.comments.count, comments.countText ?? "-", comments.sortTokens.map(\.title), comments.continuation != nil)
+        for c in comments.comments.prefix(3) { print("  ", c.author, c.likesText ?? "-", c.replyCount, c.isHearted, c.text.prefix(60)) }
+        XCTAssertGreaterThan(comments.comments.count, 5)
+        if let replies = comments.comments.first(where: { $0.repliesToken != nil })?.repliesToken {
+            let r = try await api.comments(replies)
+            print("replies", r.comments.count, r.continuation != nil)
+            XCTAssertGreaterThan(r.comments.count, 0)
+        }
+        if let token = d.relatedContinuation {
+            let more = try await api.nextContinuation(token)
+            print("more related", more.items.count)
+            XCTAssertGreaterThan(more.items.count, 3)
+        }
+        if let token = comments.continuation {
+            let more = try await api.comments(token)
+            print("more comments", more.comments.count)
+            XCTAssertGreaterThan(more.comments.count, 3)
+        }
+    }
+
+    func testChapters() async throws {
+        // A video with chapters in its description.
+        let d = try await api.next(videoId: "rfscVS0vtbw")
+        print("chapters", d.chapters.count, d.chapters.prefix(3).map { "\($0.start) \($0.title)" })
+        XCTAssertGreaterThan(d.chapters.count, 3)
+    }
+
+    func testSearch() async throws {
+        let page = try await api.search("lofi hip hop")
+        print("search", page.items.count, page.continuation != nil)
+        for item in page.items.prefix(8) {
+            switch item {
+            case .video(let v): print("  video", v.id, v.title.prefix(40), "|", v.subtitle, "|", v.durationText ?? "-", v.isLive ? "LIVE" : "", v.channelAvatar != nil)
+            case .short(let v): print("  short", v.id, v.title.prefix(40), v.viewsText ?? "")
+            case .channel(let c): print("  channel", c.id, c.title, c.handle ?? "", c.subscribersText ?? "")
+            case .playlist(let p): print("  playlist", p.id, p.title, p.videoCountText ?? "")
+            }
+        }
+        XCTAssertGreaterThan(page.videos.count, 5)
+        let more = try await api.searchContinuation(page.continuation!)
+        print("search more", more.items.count)
+        XCTAssertGreaterThan(more.items.count, 5)
+        let channels = try await api.search("rick astley", filter: SearchFilter(kind: .channel))
+        print("channel search", channels.items.prefix(3).map(\.id))
+        if case .channel(let c) = channels.items.first { print("  ", c.title, c.handle ?? "-", c.subscribersText ?? "-") } else { XCTFail("no channel") }
+        let playlists = try await api.search("lofi", filter: SearchFilter(kind: .playlist))
+        print("playlist search", playlists.items.prefix(3).map(\.id))
+        XCTAssertNotNil(playlists.items.first { if case .playlist = $0 { return true } else { return false } })
+        let suggestions = try await api.suggestions("never gonna")
+        print("suggestions", suggestions.prefix(4))
+        XCTAssertFalse(suggestions.isEmpty)
+    }
+
+    func testChannel() async throws {
+        let page = try await api.channel("UCuAXFkgsw1L7xaCfnd5JJOw")
+        print("channel", page.channel.title, page.channel.handle ?? "-", page.channel.subscribersText ?? "-", page.channel.videoCountText ?? "-", page.banner != nil, page.channel.avatar != nil)
+        print("tabs", page.tabs.map { "\($0.title)\($0.selected ? "*" : "")" })
+        print("videos", page.feed.items.count, page.feed.continuation != nil, page.feed.videos.first?.subtitle ?? "-")
+        XCTAssertGreaterThan(page.feed.videos.count, 10)
+        XCTAssertFalse(page.tabs.isEmpty)
+        if let shorts = page.tabs.first(where: { $0.title == "Shorts" }) {
+            let s = try await api.channel(shorts.browseId, params: shorts.params)
+            print("shorts tab", s.feed.items.count, s.feed.items.first.map { "\($0)".prefix(80) } ?? "-")
+        }
+        if let lists = page.tabs.first(where: { $0.title == "Playlists" }) {
+            let s = try await api.channel(lists.browseId, params: lists.params)
+            print("playlists tab", s.feed.items.count, s.feed.items.first.map { "\($0)".prefix(120) } ?? "-")
+        }
+        if let token = page.feed.continuation {
+            let more = try await api.browseContinuation(token)
+            print("more videos", more.items.count)
+            XCTAssertGreaterThan(more.items.count, 5)
+        }
+    }
+
+    func testPlaylist() async throws {
+        let page = try await api.playlist("PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+        print("playlist", page.playlist.title, page.playlist.channelName ?? "-", page.playlist.videoCountText ?? "-", page.feed.items.count, page.feed.continuation != nil)
+        print("  first", page.feed.videos.first?.title ?? "-", page.feed.videos.first?.subtitle ?? "-", page.feed.videos.first?.durationText ?? "-")
+        XCTAssertGreaterThan(page.feed.videos.count, 20)
+        if let token = page.feed.continuation {
+            let more = try await api.browseContinuation(token)
+            print("more", more.items.count)
+            XCTAssertGreaterThan(more.items.count, 5)
+        }
+        let watch = try await api.next(videoId: page.feed.videos[2].id, playlistId: page.playlist.id)
+        print("queue", watch.playlist?.title ?? "-", watch.playlist?.videos.count ?? 0, watch.playlist?.currentIndex ?? -1)
+        XCTAssertNotNil(watch.playlist)
+    }
+
+    func testResolveAndFeed() async throws {
+        let r = try await api.resolve("https://www.youtube.com/@RickAstleyYT")
+        print("resolved", String(describing: r))
+        XCTAssertEqual(r, .channel("UCuAXFkgsw1L7xaCfnd5JJOw"))
+        let data = try await api.get(ChannelFeed.url(channelId: "UCuAXFkgsw1L7xaCfnd5JJOw"))
+        let entries = ChannelFeed.parse(String(decoding: data, as: UTF8.self))
+        print("feed", entries.count, entries.first?.video.title ?? "-", entries.first?.video.publishedText ?? "-")
+        XCTAssertGreaterThan(entries.count, 5)
+    }
+
+    func testSponsorBlock() async throws {
+        // A video with known sponsor segments (Linus Tech Tips).
+        let segments = await SponsorBlock.segments(videoId: "4LdIvyfzoGY", categories: Set(SponsorCategory.allCases))
+        print("sponsorblock", segments.count, segments.prefix(2).map { "\($0.category) \($0.start)-\($0.end)" })
+    }
+
+    func testCaptionsFetch() async throws {
+        let info = try await api.player("dQw4w9WgXcQ")
+        let track = info.captions.first { !$0.isAutoGenerated }!
+        let data = try await api.get(track.vttURL())
+        let cues = WebVTT.parse(String(decoding: data, as: UTF8.self))
+        print("cues", cues.count, cues.prefix(2).map(\.text))
+        XCTAssertGreaterThan(cues.count, 10)
+    }
+}

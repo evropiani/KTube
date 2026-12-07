@@ -1,0 +1,638 @@
+import SwiftUI
+import UIKit
+
+/** The sheets the watch page opens: comments, description, download, clip, player settings. */
+struct WatchSheets: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        let model = AppModel.shared
+        let ui = model.ui
+        let player = model.player
+        content
+            .sheet(isPresented: Binding(get: { ui.commentsOpen }, set: { ui.commentsOpen = $0 })) {
+                CommentsSheet()
+                    .environment(\.theme, theme)
+                    .presentationDetents([.fraction(0.62), .large])
+                    .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.62)))
+            }
+            .sheet(isPresented: Binding(get: { ui.descriptionOpen }, set: { ui.descriptionOpen = $0 })) {
+                DescriptionSheet()
+                    .environment(\.theme, theme)
+                    .presentationDetents([.fraction(0.62), .large])
+                    .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.62)))
+            }
+            .sheet(item: Binding(get: { player.presentation == .expanded ? ui.downloadVideo : nil }, set: { ui.downloadVideo = $0 })) { video in
+                DownloadSheet(video: video)
+                    .environment(\.theme, theme)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: Binding(get: { ui.clipOpen }, set: { ui.clipOpen = $0 })) {
+                ClipSheet()
+                    .environment(\.theme, theme)
+                    .presentationDetents([.medium, .large])
+                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            }
+            .sheet(isPresented: Binding(get: { ui.playerSettingsOpen }, set: { ui.playerSettingsOpen = $0 })) {
+                PlayerSettingsSheet()
+                    .environment(\.theme, theme)
+                    .presentationDetents([.medium, .large])
+            }
+    }
+}
+
+/** A sheet's title row, with a close button. */
+struct SheetHeader: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    var subtitle: String?
+
+    var body: some View {
+        let c = theme.colors
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(KFont.titleLarge).foregroundStyle(c.ink)
+            if let subtitle { Text(subtitle).font(KFont.labelMedium).foregroundStyle(c.ink3) }
+            Spacer()
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(c.ink2)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(c.glassStrong))
+            }
+            .accessibilityLabel("Close")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 18)
+        .padding(.bottom, 8)
+    }
+}
+
+// ------------------------------------------------------------ comments --
+
+struct CommentsSheet: View {
+    @Environment(\.theme) private var theme
+    @State private var comments: [Comment] = []
+    @State private var continuation: String?
+    @State private var count: String?
+    @State private var sorts: [(title: String, token: String)] = []
+    @State private var sortTitle = "Top"
+    @State private var loading = true
+    @State private var failed: String?
+
+    var body: some View {
+        let c = theme.colors
+        VStack(spacing: 0) {
+            HStack {
+                SheetHeader(title: "Comments", subtitle: count)
+            }
+            if !sorts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(sorts, id: \.title) { sort in
+                            Button {
+                                sortTitle = sort.title
+                                Task { await load(sort.token) }
+                            } label: {
+                                Text(sort.title)
+                                    .font(KFont.labelLarge)
+                                    .foregroundStyle(sortTitle == sort.title ? (c.dark ? Color.black : Color.white) : c.ink)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 32)
+                                    .background(Capsule().fill(sortTitle == sort.title ? c.ink : c.glassStrong))
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.bottom, 8)
+            }
+            Divider().overlay(c.line)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if loading && comments.isEmpty {
+                        ProgressView().frame(maxWidth: .infinity).padding(40)
+                    } else if let failed, comments.isEmpty {
+                        EmptyState(icon: "text.bubble", title: "Comments didn't load", message: failed)
+                            .padding(.top, 40)
+                    } else if comments.isEmpty {
+                        EmptyState(icon: "text.bubble", title: "No comments", message: "Comments may be turned off for this video.")
+                            .padding(.top, 40)
+                    }
+                    ForEach(comments) { comment in
+                        CommentView(comment: comment)
+                    }
+                    if continuation != nil {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(16)
+                            .task(id: comments.count) { await more() }
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .background(c.background)
+        .task { await load(AppModel.shared.player.details?.commentsToken) }
+    }
+
+    private func load(_ token: String?) async {
+        guard let token else {
+            loading = false
+            return
+        }
+        loading = true
+        comments = []
+        do {
+            let page = try await AppModel.shared.api.comments(token)
+            comments = page.comments
+            continuation = page.continuation
+            if let text = page.countText { count = text.replacingOccurrences(of: " Comments", with: "") }
+            if sorts.isEmpty { sorts = page.sortTokens }
+            // The first page of a video's comments is only the header: fetch the comments themselves.
+            if comments.isEmpty, let next = continuation {
+                let more = try await AppModel.shared.api.comments(next)
+                comments = more.comments
+                continuation = more.continuation
+                if sorts.isEmpty { sorts = more.sortTokens }
+                if count == nil, let text = more.countText { count = text.replacingOccurrences(of: " Comments", with: "") }
+            }
+        } catch {
+            failed = error.localizedDescription
+        }
+        loading = false
+    }
+
+    private func more() async {
+        guard let token = continuation else { return }
+        guard let page = try? await AppModel.shared.api.comments(token) else {
+            continuation = nil
+            return
+        }
+        let seen = Set(comments.map(\.id))
+        comments += page.comments.filter { !seen.contains($0.id) }
+        continuation = page.continuation == token ? nil : page.continuation
+    }
+}
+
+private struct CommentView: View {
+    @Environment(\.theme) private var theme
+    let comment: Comment
+    var isReply = false
+    @State private var replies: [Comment] = []
+    @State private var repliesToken: String?
+    @State private var showingReplies = false
+    @State private var loadingReplies = false
+
+    var body: some View {
+        let c = theme.colors
+        HStack(alignment: .top, spacing: 10) {
+            Avatar(url: comment.authorAvatar, name: comment.author, size: isReply ? 24 : 32)
+                .onTapGesture { AppModel.shared.openChannel(comment.authorChannelId); AppModel.shared.ui.commentsOpen = false }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    if comment.isPinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(c.ink3) }
+                    Text(comment.author)
+                        .font(KFont.labelMedium)
+                        .foregroundStyle(comment.isCreator ? c.accent : c.ink2)
+                    if let when = comment.publishedText {
+                        Text("· \(when)").font(KFont.labelSmall).foregroundStyle(c.ink3)
+                    }
+                }
+                LinkedText(text: comment.text)
+                    .font(KFont.bodyMedium)
+                    .foregroundStyle(c.ink)
+                HStack(spacing: 14) {
+                    Label(comment.likesText ?? "", systemImage: "hand.thumbsup")
+                        .labelStyle(.titleAndIcon)
+                    if comment.isHearted {
+                        Image(systemName: "heart.fill").foregroundStyle(Color(argb: 0xE5322D))
+                    }
+                }
+                .font(KFont.labelSmall)
+                .foregroundStyle(c.ink3)
+                if !isReply, comment.replyCount > 0, comment.repliesToken != nil {
+                    Button {
+                        if showingReplies {
+                            showingReplies = false
+                        } else {
+                            showingReplies = true
+                            if replies.isEmpty { Task { await loadReplies(comment.repliesToken) } }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: showingReplies ? "chevron.up" : "chevron.down")
+                            Text("\(comment.replyCount) \(comment.replyCount == 1 ? "reply" : "replies")")
+                        }
+                        .font(KFont.labelLarge)
+                        .foregroundStyle(c.accent)
+                    }
+                    .padding(.top, 2)
+                    if showingReplies {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(replies) { reply in
+                                CommentView(comment: reply, isReply: true)
+                            }
+                            if loadingReplies {
+                                ProgressView()
+                            } else if repliesToken != nil {
+                                Button("Show more replies") { Task { await loadReplies(repliesToken) } }
+                                    .font(KFont.labelLarge)
+                                    .foregroundStyle(c.accent)
+                            }
+                        }
+                        .padding(.top, 8)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func loadReplies(_ token: String?) async {
+        guard let token, !loadingReplies else { return }
+        loadingReplies = true
+        defer { loadingReplies = false }
+        guard let page = try? await AppModel.shared.api.comments(token) else { return }
+        replies += page.comments
+        repliesToken = page.continuation
+    }
+}
+
+/**
+ * Text with its links and timestamps made tappable: a timestamp seeks the
+ * video, a YouTube link opens in KTube, anything else in Safari.
+ */
+struct LinkedText: View {
+    let text: String
+
+    var body: some View {
+        Text(Self.attributed(text))
+            .tint(Color(argb: 0x3EA6FF))
+            .environment(\.openURL, OpenURLAction { url in
+                if url.scheme == "ktube-seek", let seconds = Double(url.host ?? "") {
+                    AppModel.shared.player.seek(to: seconds)
+                    AppModel.shared.ui.descriptionOpen = false
+                    AppModel.shared.ui.commentsOpen = false
+                    return .handled
+                }
+                if let host = url.host?.lowercased(), host.hasSuffix("youtube.com") || host == "youtu.be",
+                   AppModel.shared.handle(link: url.absoluteString) {
+                    AppModel.shared.ui.descriptionOpen = false
+                    AppModel.shared.ui.commentsOpen = false
+                    return .handled
+                }
+                return .systemAction
+            })
+    }
+
+    static func attributed(_ text: String) -> AttributedString {
+        var result = AttributedString(text)
+        let ns = text as NSString
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            for match in detector.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                guard let url = match.url, let range = Range(match.range, in: text), let attributed = Range(range, in: result) else { continue }
+                result[attributed].link = Links.clean(url)
+            }
+        }
+        if let regex = try? NSRegularExpression(pattern: #"(?<![\d:])(\d{1,2}:)?\d{1,2}:\d{2}(?![\d:])"#) {
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let stamp = ns.substring(with: match.range)
+                guard let seconds = Format.parseTimestamp(stamp), let range = Range(match.range, in: text), let attributed = Range(range, in: result) else { continue }
+                if result[attributed].link == nil {
+                    result[attributed].link = URL(string: "ktube-seek://\(seconds)")
+                }
+            }
+        }
+        return result
+    }
+}
+
+// --------------------------------------------------------- description --
+
+struct DescriptionSheet: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let c = theme.colors
+        let player = AppModel.shared.player
+        let details = player.details
+        VStack(spacing: 0) {
+            SheetHeader(title: "Description")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(details?.title ?? player.video?.title ?? "")
+                        .font(KFont.titleMedium)
+                        .foregroundStyle(c.ink)
+                    HStack(spacing: 0) {
+                        Stat(value: details?.likesText ?? "–", label: "Likes")
+                        Stat(value: details?.shortViewsText?.replacingOccurrences(of: " views", with: "") ?? "–", label: "Views")
+                        Stat(value: details?.dateText ?? "–", label: details?.relativeDateText ?? "")
+                    }
+                    if let full = details?.viewsText {
+                        Text(full).font(KFont.labelMedium).foregroundStyle(c.ink3)
+                    }
+                    if let chapters = details?.chapters, !chapters.isEmpty {
+                        Text("Chapters").font(KFont.titleSmall).foregroundStyle(c.ink)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(Array(chapters.enumerated()), id: \.offset) { _, chapter in
+                                    Button {
+                                        player.seek(to: chapter.start)
+                                        AppModel.shared.ui.descriptionOpen = false
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            RemoteImage(url: chapter.thumbnail, pixelSize: 320)
+                                                .frame(width: 140, height: 79)
+                                                .background(c.glassStrong)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            Text(chapter.title).font(KFont.labelMedium).foregroundStyle(c.ink).lineLimit(2)
+                                            Text(Format.clock(chapter.start)).font(KFont.labelSmall).foregroundStyle(c.accent)
+                                        }
+                                        .frame(width: 140, alignment: .leading)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    LinkedText(text: details?.description ?? player.stream?.shortDescription ?? "")
+                        .font(KFont.bodyMedium)
+                        .foregroundStyle(c.ink)
+                        .textSelection(.enabled)
+                }
+                .padding(16)
+            }
+        }
+        .background(c.background)
+    }
+}
+
+private struct Stat: View {
+    @Environment(\.theme) private var theme
+    let value: String
+    let label: String
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Text(value).font(KFont.titleSmall).foregroundStyle(theme.colors.ink).lineLimit(1).minimumScaleFactor(0.7)
+            Text(label).font(KFont.labelSmall).foregroundStyle(theme.colors.ink3).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+// ------------------------------------------------------------ download --
+
+/** Choosing what to download: a size of the video, or just its sound. */
+struct DownloadSheet: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    let video: VideoItem
+    @State private var stream: StreamInfo?
+    @State private var failed: String?
+
+    var body: some View {
+        let c = theme.colors
+        let model = AppModel.shared
+        VStack(spacing: 0) {
+            SheetHeader(title: "Download", subtitle: nil)
+            Text(video.title.isEmpty ? (stream?.title ?? "") : video.title)
+                .font(KFont.bodyMedium)
+                .foregroundStyle(c.ink2)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+            ScrollView {
+                VStack(spacing: 8) {
+                    if let stream {
+                        ForEach(stream.downloadHeights, id: \.self) { height in
+                            let pair = stream.downloadPair(maxHeight: height)
+                            let size = (pair.video?.estimatedSize(duration: stream.duration) ?? 0) + (pair.audio?.estimatedSize(duration: stream.duration) ?? 0)
+                            OptionRow(
+                                icon: "film",
+                                title: "\(height)p" + (height >= 720 ? " HD" : ""),
+                                detail: size > 0 ? "About \(Format.bytes(size))" : "Video",
+                                recommended: height == preferredHeight(stream)
+                            ) {
+                                model.downloads.download(merged(stream), kind: .video, height: height)
+                                dismiss()
+                            }
+                        }
+                        if let audio = stream.appleAudioFormats.first {
+                            OptionRow(icon: "music.note", title: "Sound only", detail: "M4A · About \(Format.bytes(audio.estimatedSize(duration: stream.duration)))") {
+                                model.downloads.download(merged(stream), kind: .audio, height: nil)
+                                dismiss()
+                            }
+                        }
+                        if stream.downloadHeights.isEmpty && stream.appleAudioFormats.isEmpty {
+                            EmptyState(icon: "arrow.down.circle", title: "Can't download this one", message: stream.isLive ? "Live streams can't be downloaded while they're live." : "YouTube didn't offer a file KTube can save.")
+                                .padding(.top, 20)
+                        }
+                        Toggle("Also save videos to Photos", isOn: Binding(
+                            get: { model.settings.settings.downloadsToPhotos },
+                            set: { value in model.settings.update { $0.downloadsToPhotos = value } }
+                        ))
+                        .font(KFont.bodyMedium)
+                        .tint(c.accent)
+                        .padding(.horizontal, 4)
+                        .padding(.top, 10)
+                    } else if let failed {
+                        ErrorState(message: failed) { Task { await load() } }
+                            .padding(.top, 20)
+                    } else {
+                        ProgressView().padding(40)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 20)
+            }
+        }
+        .background(c.background)
+        .task { await load() }
+    }
+
+    private func preferredHeight(_ stream: StreamInfo) -> Int {
+        let wanted = AppModel.shared.settings.settings.downloadQuality.rawValue
+        return stream.downloadHeights.first { $0 <= (wanted > 0 ? wanted : 1080) } ?? stream.downloadHeights.last ?? 0
+    }
+
+    private func merged(_ stream: StreamInfo) -> VideoItem {
+        var v = video
+        if v.title.isEmpty { v.title = stream.title }
+        if v.channelName == nil { v.channelName = stream.author }
+        if v.channelId == nil { v.channelId = stream.channelId }
+        return v
+    }
+
+    private func load() async {
+        failed = nil
+        let player = AppModel.shared.player
+        if let current = player.stream, current.videoId == video.id {
+            stream = current
+            return
+        }
+        do {
+            stream = try await AppModel.shared.api.player(video.id)
+        } catch {
+            failed = error.localizedDescription
+        }
+    }
+}
+
+struct OptionRow: View {
+    @Environment(\.theme) private var theme
+    let icon: String
+    let title: String
+    let detail: String
+    var recommended = false
+    var selected = false
+    let action: () -> Void
+
+    var body: some View {
+        let c = theme.colors
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(c.accent)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(title).font(KFont.titleSmall).foregroundStyle(c.ink)
+                        if recommended {
+                            Text("Your setting").font(KFont.labelSmall).foregroundStyle(c.accent)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(c.accentSoft))
+                        }
+                    }
+                    Text(detail).font(KFont.labelMedium).foregroundStyle(c.ink3)
+                }
+                Spacer()
+                Image(systemName: selected ? "checkmark" : "arrow.down")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(selected ? c.accent : c.ink3)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 60)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.elevated))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle())
+    }
+}
+
+// ------------------------------------------------------------ settings --
+
+/** Quality, speed, captions and more, for the video playing. */
+struct PlayerSettingsSheet: View {
+    @Environment(\.theme) private var theme
+
+    private static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+
+    var body: some View {
+        let c = theme.colors
+        let model = AppModel.shared
+        let player = model.player
+        let heights: [Int] = {
+            guard let stream = player.stream else { return [1080, 720, 480, 360] }
+            if stream.hlsURL != nil {
+                // HLS carries every size up to the largest the video has.
+                let top = stream.formats.compactMap(\.height).max() ?? 1080
+                return VideoQuality.fixed.map(\.rawValue).filter { $0 <= top }
+            }
+            return stream.downloadHeights.isEmpty ? [720, 480, 360] : stream.downloadHeights
+        }()
+        VStack(spacing: 0) {
+            SheetHeader(title: "Playback")
+            List {
+                Section("Quality") {
+                    choice("Auto", detail: model.metered ? "Mobile data: up to \(model.settings.settings.cellularQuality.label)" : "Best for your connection", selected: player.quality == .auto) {
+                        player.setQuality(.auto)
+                    }
+                    ForEach(VideoQuality.fixed.filter { heights.contains($0.rawValue) }) { q in
+                        choice(q.label + (q.rawValue >= 720 ? " HD" : ""), selected: player.quality == q) { player.setQuality(q) }
+                    }
+                }
+                Section("Speed") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Self.speeds, id: \.self) { speed in
+                                Button {
+                                    Haptics.select()
+                                    player.setSpeed(speed)
+                                } label: {
+                                    Text(speed == 1 ? "Normal" : "\(speed.formatted())×")
+                                        .font(KFont.labelLarge)
+                                        .foregroundStyle(player.speed == speed ? c.onAccent : c.ink)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 34)
+                                        .background(Capsule().fill(player.speed == speed ? c.accent : c.glassStrong))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                if !player.captionTracks.isEmpty {
+                    Section("Captions") {
+                        choice("Off", selected: player.captionTrack == nil) { player.selectCaptions(nil) }
+                        ForEach(player.captionTracks) { track in
+                            choice(track.name, detail: track.isAutoGenerated ? "Made automatically" : nil, selected: player.captionTrack == track) {
+                                player.selectCaptions(track)
+                            }
+                        }
+                        if let track = player.captionTrack, track.languageCode != "en" {
+                            Button("Translate to English") { player.selectCaptions(track, translateTo: "en") }
+                        }
+                    }
+                }
+                Section {
+                    Toggle("Loop this video", isOn: Binding(get: { player.loop }, set: { player.loop = $0 }))
+                    Toggle("Autoplay next video", isOn: Binding(
+                        get: { model.settings.settings.autoplay },
+                        set: { value in model.settings.update { $0.autoplay = value } }
+                    ))
+                    Toggle("Skip sponsors (SponsorBlock)", isOn: Binding(
+                        get: { model.settings.settings.sponsorBlock },
+                        set: { value in model.settings.update { $0.sponsorBlock = value } }
+                    ))
+                }
+                if let stream = player.stream {
+                    Section("About this stream") {
+                        LabeledContent("Played as", value: player.playingOffline ? "Downloaded file" : (stream.hlsURL != nil ? "HLS (native)" : "MP4 (native)"))
+                        LabeledContent("Picture", value: player.videoAspect > 0 ? String(format: "%.2f : 1", Double(player.videoAspect)) : "–")
+                        if !player.segments.isEmpty {
+                            LabeledContent("Sponsor segments", value: "\(player.segments.count)")
+                        }
+                    }
+                }
+            }
+            .tint(c.accent)
+            .scrollContentBackground(.hidden)
+        }
+        .background(c.background)
+    }
+
+    private func choice(_ title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.select()
+            action()
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(theme.colors.ink)
+                    if let detail { Text(detail).font(KFont.labelSmall).foregroundStyle(theme.colors.ink3) }
+                }
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(theme.colors.accent) }
+            }
+        }
+    }
+}

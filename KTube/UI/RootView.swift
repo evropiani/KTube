@@ -1,0 +1,270 @@
+import SwiftUI
+import UIKit
+
+/** The root: the theme, the tabs, the player over them, the toasts over everything. */
+struct RootView: View {
+    @Environment(\.colorScheme) private var systemScheme
+
+    var body: some View {
+        let settings = AppModel.shared.settings.settings
+        let dark: Bool = {
+            switch settings.theme {
+            case .dark: return true
+            case .light: return false
+            case .system: return systemScheme == .dark
+            }
+        }()
+        let theme = KTheme(colors: .make(dark: dark, night: settings.nightMode), radii: .soft, settings: settings)
+        MainUI()
+            .environment(\.theme, theme)
+            .preferredColorScheme(settings.theme == .system ? nil : (dark ? .dark : .light))
+            .tint(theme.colors.accent)
+    }
+}
+
+/** Where the mini player sits: reported by the space kept for it above the tab bar. */
+struct MiniFrameKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        value = nextValue() ?? value
+    }
+}
+
+struct MainUI: View {
+    @Environment(\.theme) private var theme
+    @State private var miniFrame: CGRect?
+    @State private var keyboardOpen = false
+
+    var body: some View {
+        let model = AppModel.shared
+        let ui = model.ui
+        let player = model.player
+        ZStack(alignment: .top) {
+            ZStack {
+                ForEach(MainTab.allCases, id: \.self) { tab in
+                    let shown = ui.tab == tab
+                    TabStack(tab: tab)
+                        .opacity(shown ? 1 : 0)
+                        .allowsHitTesting(shown)
+                        .accessibilityHidden(!shown)
+                }
+            }
+            .background(theme.colors.background.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !keyboardOpen || ui.tab == .search {
+                    BottomChrome(typing: keyboardOpen, miniShown: player.presentation != .hidden && !keyboardOpen)
+                }
+            }
+            .accessibilityHidden(player.presentation == .expanded)
+
+            WatchOverlay(miniFrame: keyboardOpen ? nil : miniFrame)
+                .zIndex(2)
+                .animation(theme.reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: player.presentation)
+                .animation(theme.reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.9), value: player.fullscreen)
+
+            if let message = model.messages.current, !(player.fullscreen && message.kind == .info) {
+                ToastView(message: message)
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(5)
+                    .id(message.id)
+            }
+        }
+        .onPreferenceChange(MiniFrameKey.self) { frame in miniFrame = frame }
+        .statusBarHidden(player.fullscreen)
+        .persistentSystemOverlays(player.fullscreen ? .hidden : .automatic)
+        .animation(theme.ease, value: model.messages.current)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardOpen = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardOpen = false }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            model.account.refreshCookiesIfDue()
+        }
+        .sheet(isPresented: Binding(get: { ui.showLogin }, set: { ui.showLogin = $0 })) {
+            LoginView()
+                .environment(\.theme, theme)
+        }
+        .sheet(item: Binding(get: { ui.shareItem }, set: { ui.shareItem = $0 })) { item in
+            ShareSheet(items: item.items)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(item: Binding(get: { player.presentation == .expanded ? nil : ui.downloadVideo }, set: { ui.downloadVideo = $0 })) { video in
+            DownloadSheet(video: video)
+                .environment(\.theme, theme)
+                .presentationDetents([.medium, .large])
+        }
+    }
+}
+
+/** At the bottom: running downloads, the space for the mini player, the tab bar. */
+private struct BottomChrome: View {
+    @Environment(\.theme) private var theme
+    var typing = false
+    var miniShown = false
+    @Namespace private var glass
+
+    var body: some View {
+        let ui = AppModel.shared.ui
+        let searching = ui.tab == .search
+        VStack(spacing: 8) {
+            if !typing { DownloadIndicator() }
+            if miniShown {
+                Color.clear
+                    .frame(height: MiniPlayer.height)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: MiniFrameKey.self, value: proxy.frame(in: .global))
+                        }
+                    }
+            }
+            HStack(spacing: 10) {
+                if searching {
+                    CollapsedTabs(tab: ui.previousTab)
+                        .matchedGeometryEffect(id: "tabs", in: glass)
+                        .transition(.opacity)
+                    SearchBar()
+                        .matchedGeometryEffect(id: "search", in: glass)
+                        .transition(.opacity)
+                } else {
+                    LensTabBar()
+                        .matchedGeometryEffect(id: "tabs", in: glass)
+                        .transition(.opacity)
+                    SearchOrb()
+                        .matchedGeometryEffect(id: "search", in: glass)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, typing ? 8 : 2)
+        .animation(theme.spring, value: searching)
+        .animation(theme.spring, value: typing)
+        .animation(theme.spring, value: miniShown)
+    }
+}
+
+/** One tab: its start page and the pages opened from it. */
+private struct TabStack: View {
+    let tab: MainTab
+
+    var body: some View {
+        let ui = AppModel.shared.ui
+        NavigationStack(path: Binding(get: { ui.path(for: tab) }, set: { ui.setPath($0, for: tab) })) {
+            TabRoot(tab: tab)
+                .navigationDestination(for: Route.self) { RouteView(route: $0) }
+        }
+    }
+}
+
+private struct TabRoot: View {
+    let tab: MainTab
+
+    var body: some View {
+        switch tab {
+        case .home: HomeScreen()
+        case .subscriptions: SubscriptionsScreen()
+        case .library: LibraryScreen()
+        case .downloads: DownloadsScreen()
+        case .search: SearchScreen()
+        }
+    }
+}
+
+struct RouteView: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .channel(let id): ChannelScreen(channelId: id)
+        case .playlist(let id): PlaylistScreen(playlistId: id)
+        case .history: HistoryScreen()
+        case .watchLater: WatchLaterScreen()
+        case .accountPlaylist(let id, _): PlaylistScreen(playlistId: id)
+        case .accountPlaylists: AccountPlaylistsScreen()
+        case .accountHistory: AccountHistoryScreen()
+        case .localSubscriptions: LocalSubscriptionsScreen()
+        case .settings: SettingsScreen()
+        case .settingsPage(let page): SettingsPageView(page: page)
+        }
+    }
+}
+
+/** A strip over the tab bar while downloads run: how many, how far. Tap it for Downloads. */
+struct DownloadIndicator: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let model = AppModel.shared
+        let running = model.downloads.active.filter {
+            if case .failed = $0.state { return false }
+            return true
+        }
+        if !running.isEmpty, model.ui.tab != .downloads {
+            let progress = running.reduce(0) { $0 + $1.progress } / Double(running.count)
+            Button { model.ui.select(.downloads) } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle().stroke(theme.colors.ink4, lineWidth: 3)
+                        Circle().trim(from: 0, to: progress).stroke(theme.colors.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: 20, height: 20)
+                    Text("Downloading \(running.count == 1 ? "“\(running[0].video.title)”" : "\(running.count) videos") · \(Int(progress * 100))%")
+                        .font(KFont.labelLarge)
+                        .foregroundStyle(theme.colors.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.colors.ink3)
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 44)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressScaleStyle())
+            .kGlass(Capsule(), interactive: true)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+/** The title bar of a tab's start page: the logo, then the buttons on the right. */
+struct BrandBar<Trailing: View>: View {
+    @Environment(\.theme) private var theme
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image("KTubeLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(height: 28)
+            Text("KTube")
+                .font(.system(size: 22, weight: .heavy, design: .rounded))
+                .foregroundStyle(theme.colors.ink)
+            Spacer()
+            trailing
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+    }
+}
+
+/** The account picture (or a person) that opens Settings, at the top right. */
+struct AccountButton: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let account = AppModel.shared.account
+        Button { AppModel.shared.ui.push(.settings) } label: {
+            if let info = account.info {
+                Avatar(url: info.avatar, name: info.name, size: 30)
+            } else {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(theme.colors.ink)
+                    .frame(width: 34, height: 34)
+            }
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel("Settings")
+    }
+}

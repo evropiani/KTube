@@ -1,0 +1,441 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public enum InnerTubeError: Error, LocalizedError, Equatable {
+    case http(Int)
+    case unplayable(String)
+    case notSignedIn
+    case empty
+
+    public var errorDescription: String? {
+        switch self {
+        case .http(let code): return code == 429 ? "YouTube is asking KTube to slow down. Try again in a minute." : "YouTube answered with an error (\(code))."
+        case .unplayable(let reason): return reason
+        case .notSignedIn: return "Sign in to YouTube in Settings to see this."
+        case .empty: return "Nothing came back from YouTube."
+        }
+    }
+}
+
+/**
+ * YouTube's own API (InnerTube), the one youtube.com and the apps use.
+ * Everything KTube shows comes through here; nothing goes through a web view.
+ */
+public actor InnerTube {
+    public private(set) var session: WebSession
+    private let urlSession: URLSession
+    private var sessionObserver: (@Sendable (WebSession) -> Void)?
+    private var bootstrapped = false
+
+    public init(session: WebSession = WebSession(), urlSession: URLSession? = nil) {
+        self.session = session
+        self.urlSession = urlSession ?? {
+            let config = URLSessionConfiguration.ephemeral
+            // Cookies are handled by hand: only the account's own are sent,
+            // and none are kept from responses unless the account already had them.
+            config.httpShouldSetCookies = false
+            config.httpCookieAcceptPolicy = .never
+            config.timeoutIntervalForRequest = 20
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            return URLSession(configuration: config)
+        }()
+    }
+
+    public func observeSession(_ observer: @escaping @Sendable (WebSession) -> Void) {
+        sessionObserver = observer
+    }
+
+    public func setSession(_ newSession: WebSession) {
+        session = newSession
+        bootstrapped = false
+    }
+
+    public func updateRegion(hl: String? = nil, gl: String? = nil) {
+        if let hl { session.hl = hl }
+        if let gl { session.gl = gl }
+    }
+
+    public var isSignedIn: Bool { session.isSignedIn }
+
+    // ------------------------------------------------------------ session --
+
+    /**
+     * Opens youtube.com once, as Safari would, to learn the page's current
+     * client version and a visitor id (and, signed in, the session ids), so
+     * the requests that follow look exactly like the page's own.
+     */
+    public func bootstrap(force: Bool = false) async {
+        guard force || !bootstrapped else { return }
+        var request = URLRequest(url: URL(string: "https://www.youtube.com/?hl=\(session.hl)&gl=\(session.gl)")!)
+        request.setValue(ClientProfile.safariUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        request.setValue("\(session.hl)-\(session.gl),\(session.hl);q=0.9", forHTTPHeaderField: "Accept-Language")
+        if let cookie = session.cookieHeader { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        guard let (data, response) = try? await urlSession.data(for: request),
+              let html = String(data: data, encoding: .utf8) else { return }
+        absorbCookies(response)
+        let config = YtConfig(html: html)
+        if let v = config.clientVersion { session.clientVersion = v }
+        if let v = config.visitorData { session.visitorData = v }
+        if session.isSignedIn {
+            session.userSessionId = config.userSessionId ?? session.userSessionId
+            session.delegatedSessionId = config.delegatedSessionId
+            if let i = config.sessionIndex { session.sessionIndex = i }
+        }
+        bootstrapped = true
+        sessionObserver?(session)
+    }
+
+    // ------------------------------------------------------------ requests --
+
+    private func context(for client: ClientProfile) -> [String: Any] {
+        var c: [String: Any] = [
+            "clientName": client.name,
+            "clientVersion": client.version,
+            "hl": session.hl,
+            "gl": session.gl,
+        ]
+        for (k, v) in client.extra { c[k] = v }
+        for (k, v) in client.intExtra { c[k] = v }
+        if client.name == "WEB" {
+            c["userAgent"] = client.userAgent + ",gzip(gfe)"
+            c["originalUrl"] = "https://www.youtube.com/"
+            if let v = session.visitorData { c["visitorData"] = v }
+        }
+        var user: [String: Any] = ["lockedSafetyMode": false]
+        if client.name == "WEB", let delegated = session.delegatedSessionId, session.isSignedIn {
+            user["onBehalfOfUser"] = delegated
+        }
+        return [
+            "client": c,
+            "user": user,
+            "request": ["useSsl": true, "internalExperimentFlags": [Any](), "consistencyTokenJars": [Any]()],
+        ]
+    }
+
+    /** A POST to /youtubei/v1/[endpoint], as [client]; signed in only when asked and possible. */
+    public func post(_ endpoint: String, _ body: [String: Any], client: ClientProfile? = nil, signedIn: Bool = true) async throws -> JSON {
+        let client = client ?? .web(version: session.clientVersion)
+        let isWeb = client.name == "WEB"
+        if isWeb { await bootstrap() }
+        var payload = body
+        payload["context"] = context(for: client)
+        var request = URLRequest(url: URL(string: "https://\(client.host)/youtubei/v1/\(endpoint)?prettyPrint=false")!)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(String(client.id), forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(client.version, forHTTPHeaderField: "X-YouTube-Client-Version")
+        request.setValue("\(session.hl)-\(session.gl),\(session.hl);q=0.9", forHTTPHeaderField: "Accept-Language")
+        if isWeb {
+            request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+            request.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
+            if let v = session.visitorData { request.setValue(v, forHTTPHeaderField: "X-Goog-Visitor-Id") }
+            if signedIn, session.isSignedIn {
+                if let cookie = session.cookieHeader { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
+                if let auth = session.authorization() { request.setValue(auth, forHTTPHeaderField: "Authorization") }
+                request.setValue("https://www.youtube.com", forHTTPHeaderField: "X-Origin")
+                request.setValue(session.sessionIndex, forHTTPHeaderField: "X-Goog-AuthUser")
+                request.setValue("true", forHTTPHeaderField: "X-Youtube-Bootstrap-Logged-In")
+                if let delegated = session.delegatedSessionId {
+                    request.setValue(delegated, forHTTPHeaderField: "X-Goog-PageId")
+                }
+            }
+        }
+        let (data, response) = try await urlSession.data(for: request)
+        if isWeb { absorbCookies(response) }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw InnerTubeError.http(http.statusCode)
+        }
+        return try JSON(data: data)
+    }
+
+    private func absorbCookies(_ response: URLResponse) {
+        guard session.isSignedIn, let http = response as? HTTPURLResponse else { return }
+        var headers: [String] = []
+        for (key, value) in http.allHeaderFields {
+            guard let k = key as? String, k.lowercased() == "set-cookie", let v = value as? String else { continue }
+            // Foundation joins repeated Set-Cookie headers with ", ": split them
+            // again where a new name= begins.
+            let split = v.replacingOccurrences(of: #", (?=[A-Za-z0-9_\-]+=)"#, with: "\n", options: .regularExpression)
+            headers.append(split)
+        }
+        if session.absorb(setCookieHeaders: headers) { sessionObserver?(session) }
+    }
+
+    // ------------------------------------------------------------ player --
+
+    /** The streams of a video: HLS from the iPhone app's player, or files from the fallbacks. */
+    public func player(_ videoId: String) async throws -> StreamInfo {
+        var lastError: Error = InnerTubeError.empty
+        for client in [ClientProfile.ios, .androidVR, .android] {
+            do {
+                var body: [String: Any] = [
+                    "videoId": videoId,
+                    "contentCheckOk": true,
+                    "racyCheckOk": true,
+                    "playbackContext": ["contentPlaybackContext": ["html5Preference": "HTML5_PREF_WANTS"]],
+                ]
+                if client.name == "ANDROID" { body["params"] = "CgIIAQ==" }
+                let json = try await post("player", body, client: client, signedIn: false)
+                let info = PlayerParser.parse(json, client: client)
+                if info.isPlayable, info.hasStreams { return info }
+                lastError = InnerTubeError.unplayable(info.reason ?? "This video can't be played.")
+                // Some answers are final whichever client asks.
+                if info.status == "LOGIN_REQUIRED" && (info.reason ?? "").lowercased().contains("private") { break }
+                if info.status == "ERROR" { break }
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    // ------------------------------------------------------------ watch --
+
+    public func next(videoId: String, playlistId: String? = nil, index: Int? = nil) async throws -> VideoDetails {
+        var body: [String: Any] = ["videoId": videoId, "racyCheckOk": true, "contentCheckOk": true]
+        if let playlistId { body["playlistId"] = playlistId }
+        if let index { body["playlistIndex"] = index }
+        let json = try await post("next", body)
+        return WatchParser.parse(json, videoId: videoId)
+    }
+
+    public func nextContinuation(_ token: String) async throws -> FeedPage {
+        let json = try await post("next", ["continuation": token])
+        return ItemExtractor.extract(json["onResponseReceivedEndpoints"])
+    }
+
+    public func comments(_ token: String) async throws -> CommentsPage {
+        let json = try await post("next", ["continuation": token])
+        return CommentsParser.parse(json)
+    }
+
+    // ------------------------------------------------------------ browse --
+
+    public func browse(_ browseId: String, params: String? = nil) async throws -> JSON {
+        var body: [String: Any] = ["browseId": browseId]
+        if let params { body["params"] = params }
+        return try await post("browse", body)
+    }
+
+    public func browseContinuation(_ token: String) async throws -> FeedPage {
+        let json = try await post("browse", ["continuation": token])
+        return ItemExtractor.extract(json["onResponseReceivedActions"].exists ? json["onResponseReceivedActions"] : json)
+    }
+
+    /** The home feed: YouTube's recommendations when signed in. */
+    public func home() async throws -> (page: FeedPage, chips: [(title: String, token: String?)]) {
+        let json = try await browse("FEwhat_to_watch")
+        return (ItemExtractor.extract(json["contents"]), ItemExtractor.chips(json))
+    }
+
+    public func subscriptionsFeed() async throws -> FeedPage {
+        guard session.isSignedIn else { throw InnerTubeError.notSignedIn }
+        return ItemExtractor.extract(try await browse("FEsubscriptions")["contents"])
+    }
+
+    /** The channels the account subscribes to. */
+    public func subscribedChannels() async throws -> [ChannelItem] {
+        guard session.isSignedIn else { throw InnerTubeError.notSignedIn }
+        var page = ItemExtractor.extract(try await browse("FEchannels")["contents"])
+        var channels = page.items.compactMap { item -> ChannelItem? in
+            if case .channel(let c) = item { return c }
+            return nil
+        }
+        var guardCount = 0
+        while let token = page.continuation, guardCount < 20 {
+            guardCount += 1
+            page = try await browseContinuation(token)
+            channels += page.items.compactMap { item -> ChannelItem? in
+                if case .channel(let c) = item { return c }
+                return nil
+            }
+        }
+        return channels
+    }
+
+    public func history() async throws -> FeedPage {
+        guard session.isSignedIn else { throw InnerTubeError.notSignedIn }
+        return ItemExtractor.extract(try await browse("FEhistory")["contents"])
+    }
+
+    /** The account's playlists, saved ones included. */
+    public func libraryPlaylists() async throws -> [PlaylistItem] {
+        guard session.isSignedIn else { throw InnerTubeError.notSignedIn }
+        let page = ItemExtractor.extract(try await browse("FEplaylist_aggregation")["contents"])
+        return page.items.compactMap { item in
+            if case .playlist(let p) = item { return p }
+            return nil
+        }
+    }
+
+    public func channel(_ id: String, params: String? = ChannelParser.videosParams) async throws -> ChannelPage {
+        let json = try await browse(id, params: params)
+        return ChannelParser.parse(json, id: id)
+    }
+
+    public func playlist(_ id: String) async throws -> PlaylistPage {
+        let browseId = id.hasPrefix("VL") ? id : "VL" + id
+        let json = try await browse(browseId)
+        return PlaylistParser.parse(json, id: id.hasPrefix("VL") ? String(id.dropFirst(2)) : id)
+    }
+
+    // ------------------------------------------------------------ search --
+
+    public func search(_ query: String, filter: SearchFilter = SearchFilter()) async throws -> FeedPage {
+        var body: [String: Any] = ["query": query]
+        if let params = filter.params { body["params"] = params }
+        let json = try await post("search", body)
+        return ItemExtractor.extract(json["contents"])
+    }
+
+    public func searchContinuation(_ token: String) async throws -> FeedPage {
+        let json = try await post("search", ["continuation": token])
+        return ItemExtractor.extract(json["onResponseReceivedCommands"])
+    }
+
+    /** What YouTube suggests as you type. */
+    public func suggestions(_ query: String) async throws -> [String] {
+        var components = URLComponents(string: "https://suggestqueries-clients6.youtube.com/complete/search")!
+        components.queryItems = [
+            URLQueryItem(name: "client", value: "youtube"),
+            URLQueryItem(name: "ds", value: "yt"),
+            URLQueryItem(name: "hl", value: session.hl),
+            URLQueryItem(name: "gl", value: session.gl.lowercased()),
+            URLQueryItem(name: "q", value: query),
+        ]
+        var request = URLRequest(url: components.url!)
+        request.setValue(ClientProfile.safariUserAgent, forHTTPHeaderField: "User-Agent")
+        let (data, _) = try await urlSession.data(for: request)
+        return Suggestions.parse(String(decoding: data, as: UTF8.self))
+    }
+
+    /** Turns a youtube.com link (a handle, /c/, /user/, a video) into what it points at. */
+    public func resolve(_ url: String) async throws -> ResolvedURL? {
+        let json = try await post("navigation/resolve_url", ["url": url], signedIn: false)
+        let endpoint = json["endpoint"]
+        if let id = endpoint[path: "browseEndpoint", "browseId"].string {
+            if id.hasPrefix("UC") { return .channel(id) }
+            if id.hasPrefix("VL") { return .playlist(String(id.dropFirst(2))) }
+        }
+        if let id = endpoint[path: "watchEndpoint", "videoId"].string {
+            return .video(id, start: endpoint[path: "watchEndpoint", "startTimeSeconds"].int)
+        }
+        return nil
+    }
+
+    // ------------------------------------------------------------ account --
+
+    public func accountInfo() async throws -> AccountInfo? {
+        guard session.isSignedIn else { return nil }
+        let json = try await post("account/account_menu", [:])
+        return AccountParser.parse(json)
+    }
+
+    public func like(_ videoId: String) async throws {
+        _ = try await signedInPost("like/like", ["target": ["videoId": videoId]])
+    }
+
+    public func dislike(_ videoId: String) async throws {
+        _ = try await signedInPost("like/dislike", ["target": ["videoId": videoId]])
+    }
+
+    public func removeLike(_ videoId: String) async throws {
+        _ = try await signedInPost("like/removelike", ["target": ["videoId": videoId]])
+    }
+
+    public func subscribe(_ channelId: String) async throws {
+        _ = try await signedInPost("subscription/subscribe", ["channelIds": [channelId], "params": "EgIIAhgA"])
+    }
+
+    public func unsubscribe(_ channelId: String) async throws {
+        _ = try await signedInPost("subscription/unsubscribe", ["channelIds": [channelId], "params": "CgIIAhgA"])
+    }
+
+    public func addToWatchLater(_ videoId: String) async throws {
+        _ = try await signedInPost("browse/edit_playlist", ["playlistId": "WL", "actions": [["addedVideoId": videoId, "action": "ACTION_ADD_VIDEO"]]])
+    }
+
+    public func removeFromWatchLater(_ videoId: String) async throws {
+        _ = try await signedInPost("browse/edit_playlist", ["playlistId": "WL", "actions": [["removedVideoId": videoId, "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID"]]])
+    }
+
+    private func signedInPost(_ endpoint: String, _ body: [String: Any]) async throws -> JSON {
+        guard session.isSignedIn else { throw InnerTubeError.notSignedIn }
+        return try await post(endpoint, body)
+    }
+
+    // ------------------------------------------------------------ files --
+
+    /** A plain GET (captions, RSS feeds), as Safari. */
+    public func get(_ url: URL) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.setValue(ClientProfile.safariUserAgent, forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await urlSession.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw InnerTubeError.http(http.statusCode)
+        }
+        return data
+    }
+}
+
+public enum ResolvedURL: Equatable, Sendable {
+    case video(String, start: Int?)
+    case channel(String)
+    case playlist(String)
+}
+
+/** The bits of youtube.com's `ytcfg` KTube needs. */
+public struct YtConfig {
+    public var clientVersion: String?
+    public var visitorData: String?
+    public var userSessionId: String?
+    public var delegatedSessionId: String?
+    public var sessionIndex: String?
+    public var loggedIn: Bool?
+
+    public init(html: String) {
+        func value(_ key: String) -> String? {
+            guard let range = html.range(of: "\"\(key)\":\"", options: .literal) else { return nil }
+            let rest = html[range.upperBound...]
+            guard let end = rest.firstIndex(of: "\"") else { return nil }
+            let found = String(rest[..<end])
+            return found.isEmpty ? nil : found
+        }
+        clientVersion = value("INNERTUBE_CLIENT_VERSION")
+        // Kept as the page has it (percent-encoded), since that's how the page sends it.
+        visitorData = value("VISITOR_DATA")
+        sessionIndex = value("SESSION_INDEX")
+        if html.contains("\"LOGGED_IN\":true") { loggedIn = true } else if html.contains("\"LOGGED_IN\":false") { loggedIn = false }
+        delegatedSessionId = value("DELEGATED_SESSION_ID")
+        userSessionId = value("USER_SESSION_ID")
+        if let sync = value("DATASYNC_ID") {
+            let parts = sync.components(separatedBy: "||")
+            let channelSync = parts.first ?? ""
+            let userSync = parts.count > 1 ? parts[1] : ""
+            if userSessionId == nil { userSessionId = userSync.isEmpty ? (channelSync.isEmpty ? nil : channelSync) : userSync }
+            if delegatedSessionId == nil, !userSync.isEmpty, !channelSync.isEmpty { delegatedSessionId = channelSync }
+        }
+    }
+}
+
+public enum Suggestions {
+    /** Reads `window.google.ac.h(["q",[["one",0,[…]],["two",…]]…])`. */
+    public static func parse(_ text: String) -> [String] {
+        guard let start = text.firstIndex(of: "("), let end = text.lastIndex(of: ")"), start < end else {
+            return parseJSON(text)
+        }
+        return parseJSON(String(text[text.index(after: start)..<end]))
+    }
+
+    private static func parseJSON(_ text: String) -> [String] {
+        guard let json = try? JSON(data: Data(text.utf8)) else { return [] }
+        return json[1].array.compactMap { entry in
+            entry.string ?? entry[0].string
+        }
+    }
+}

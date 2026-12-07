@@ -1,0 +1,378 @@
+import SwiftUI
+import UIKit
+
+/** The watch page under the video: title, channel, the action buttons, comments, the playlist and what's next. */
+struct WatchPage: View {
+    @Environment(\.theme) private var theme
+    let videoHeight: CGFloat
+    let topInset: CGFloat
+    let bottomInset: CGFloat
+
+    var body: some View {
+        let c = theme.colors
+        VStack(spacing: 0) {
+            // The video is drawn over this space by the overlay.
+            Color.black.frame(height: topInset + videoHeight)
+            WatchDetails()
+                .background(c.background)
+        }
+        .background(c.background)
+    }
+}
+
+struct WatchDetails: View {
+    @Environment(\.theme) private var theme
+    @State private var moreRelated: [FeedItem] = []
+    @State private var relatedToken: String?
+    @State private var loadingMore = false
+    @State private var detailsId: String?
+
+    var body: some View {
+        let model = AppModel.shared
+        let player = model.player
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    Color.clear.frame(height: 0).id("top")
+                    if let video = player.video {
+                        TitleBlock(video: video)
+                        ChannelBlock(video: video)
+                        ActionsRow(video: video)
+                        if let queue = player.queue {
+                            QueuePanel(queue: queue)
+                        }
+                        CommentsTeaser()
+                        if player.details == nil && player.error == nil {
+                            LoadingCards().padding(.top, 8)
+                        }
+                        related
+                    }
+                }
+                .padding(.bottom, 40)
+            }
+            .onChange(of: player.video?.id) { _, _ in
+                reader.scrollTo("top", anchor: .top)
+            }
+        }
+        .onChange(of: player.details?.id) { _, id in
+            guard id != detailsId else { return }
+            detailsId = id
+            moreRelated = []
+            relatedToken = player.details?.relatedContinuation
+        }
+    }
+
+    @ViewBuilder
+    private var related: some View {
+        let player = AppModel.shared.player
+        let items = visibleItems((player.details?.related ?? []) + moreRelated, settings: theme.settings)
+        if !items.isEmpty {
+            FeedItems(items: items)
+                .padding(.top, 6)
+            if relatedToken != nil {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(20)
+                    .task(id: items.count) { await loadMoreRelated() }
+            }
+        }
+    }
+
+    private func loadMoreRelated() async {
+        guard let token = relatedToken, !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        let id = AppModel.shared.player.video?.id
+        guard let page = try? await AppModel.shared.api.nextContinuation(token), id == AppModel.shared.player.video?.id else {
+            relatedToken = nil
+            return
+        }
+        moreRelated += page.items
+        relatedToken = page.continuation == token ? nil : page.continuation
+    }
+}
+
+private struct TitleBlock: View {
+    @Environment(\.theme) private var theme
+    let video: VideoItem
+
+    var body: some View {
+        let c = theme.colors
+        let details = AppModel.shared.player.details
+        Button { AppModel.shared.ui.descriptionOpen = true } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(details?.title ?? video.title)
+                    .font(KFont.titleMedium)
+                    .foregroundStyle(c.ink)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+                HStack(spacing: 6) {
+                    Text([details?.shortViewsText ?? video.viewsText, details?.relativeDateText ?? video.publishedText].compactMap { $0 }.joined(separator: "  "))
+                        .foregroundStyle(c.ink3)
+                    Text("...more").foregroundStyle(c.ink)
+                }
+                .font(KFont.labelMedium)
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct ChannelBlock: View {
+    @Environment(\.theme) private var theme
+    let video: VideoItem
+
+    var body: some View {
+        let c = theme.colors
+        let model = AppModel.shared
+        let details = model.player.details
+        let channel = details?.channel ?? video.channelId.map { ChannelItem(id: $0, title: video.channelName ?? "", avatar: video.channelAvatar) }
+        HStack(spacing: 10) {
+            Button { model.openChannel(channel?.id) } label: {
+                HStack(spacing: 10) {
+                    Avatar(url: channel?.avatar ?? video.channelAvatar, name: channel?.title ?? video.channelName ?? "", size: 36)
+                    Text(channel?.title ?? video.channelName ?? "")
+                        .font(KFont.titleSmall)
+                        .foregroundStyle(c.ink)
+                        .lineLimit(1)
+                    if let subs = channel?.subscribersText {
+                        Text(subs.replacingOccurrences(of: " subscribers", with: ""))
+                            .font(KFont.labelSmall)
+                            .foregroundStyle(c.ink3)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+            if let channel {
+                SubscribeButton(channel: channel, accountState: model.account.isSignedIn ? details?.isSubscribed : nil)
+                    .id(channel.id)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+}
+
+/** Like, dislike, share, download, clip, save: capsules in a row that scrolls, as in YouTube. */
+private struct ActionsRow: View {
+    @Environment(\.theme) private var theme
+    let video: VideoItem
+    @State private var likeStatus: LikeStatus?
+    @State private var statusFor: String?
+
+    var body: some View {
+        let c = theme.colors
+        let model = AppModel.shared
+        let player = model.player
+        let details = player.details
+        let status = statusFor == video.id ? (likeStatus ?? .indifferent) : (details?.likeStatus ?? .indifferent)
+        let downloading = model.downloads.activeDownload(video.id)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                // Like and dislike share one capsule.
+                HStack(spacing: 0) {
+                    Button { rate(status == .like ? .indifferent : .like) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: status == .like ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            if let likes = details?.likesText { Text(likes) }
+                        }
+                        .padding(.leading, 14)
+                        .padding(.trailing, 10)
+                        .frame(height: 36)
+                    }
+                    Rectangle().fill(c.ink4).frame(width: 1, height: 20)
+                    Button { rate(status == .dislike ? .indifferent : .dislike) } label: {
+                        Image(systemName: status == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                            .padding(.leading, 10)
+                            .padding(.trailing, 14)
+                            .frame(height: 36)
+                    }
+                }
+                .background(Capsule().fill(c.glassStrong))
+
+                Pill(icon: "square.and.arrow.up", title: "Share") {
+                    model.share(video, at: player.time > 5 ? Int(player.time) : nil)
+                }
+                if model.downloads.isDownloaded(video.id) {
+                    Pill(icon: "checkmark.circle.fill", title: "Downloaded", highlighted: true) { model.ui.select(.downloads); player.minimize() }
+                } else if let downloading {
+                    Pill(icon: "arrow.down.circle", title: "\(Int(downloading.progress * 100))%", highlighted: true) { model.ui.downloadVideo = video }
+                } else {
+                    Pill(icon: "arrow.down.circle", title: "Download") { model.ui.downloadVideo = video }
+                }
+                Pill(icon: "scissors", title: "Clip") { model.ui.clipOpen = true }
+                Pill(icon: model.library.isInWatchLater(video.id) ? "clock.fill" : "clock", title: "Save", highlighted: model.library.isInWatchLater(video.id)) {
+                    model.toggleWatchLater(video)
+                }
+                Pill(icon: player.loop ? "repeat.1" : "repeat", title: "Loop", highlighted: player.loop) {
+                    player.loop.toggle()
+                }
+            }
+            .font(KFont.labelLarge)
+            .foregroundStyle(c.ink)
+            .buttonStyle(PressScaleStyle())
+            .padding(.horizontal, 14)
+        }
+        .padding(.bottom, 10)
+    }
+
+    private func rate(_ new: LikeStatus) {
+        let model = AppModel.shared
+        guard model.account.isSignedIn else {
+            model.messages.show("Sign in to YouTube (Settings → Account) to like videos.")
+            return
+        }
+        let id = video.id
+        statusFor = id
+        likeStatus = new
+        Haptics.success()
+        Task {
+            do {
+                switch new {
+                case .like: try await model.api.like(id)
+                case .dislike: try await model.api.dislike(id)
+                case .indifferent: try await model.api.removeLike(id)
+                }
+            } catch {
+                model.messages.error(error.localizedDescription)
+            }
+        }
+    }
+}
+
+struct Pill: View {
+    @Environment(\.theme) private var theme
+    let icon: String
+    let title: String
+    var highlighted = false
+    let action: () -> Void
+
+    var body: some View {
+        let c = theme.colors
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                Text(title)
+            }
+            .foregroundStyle(highlighted ? c.accent : c.ink)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background(Capsule().fill(highlighted ? c.accentSoft : c.glassStrong))
+        }
+    }
+}
+
+/** The first comment, in a card that opens them all. */
+private struct CommentsTeaser: View {
+    @Environment(\.theme) private var theme
+    @State private var first: Comment?
+    @State private var count: String?
+    @State private var loadedFor: String?
+
+    var body: some View {
+        let c = theme.colors
+        let details = AppModel.shared.player.details
+        if let details, details.commentsToken != nil {
+            Button { AppModel.shared.ui.commentsOpen = true } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text("Comments").font(KFont.titleSmall).foregroundStyle(c.ink)
+                        Text(count ?? details.commentsCountText ?? "").font(KFont.labelMedium).foregroundStyle(c.ink3)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.ink3)
+                    }
+                    if let first {
+                        HStack(alignment: .top, spacing: 8) {
+                            Avatar(url: first.authorAvatar, name: first.author, size: 24)
+                            Text(first.text)
+                                .font(KFont.bodySmall)
+                                .foregroundStyle(c.ink2)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.glassStrong))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+            }
+            .buttonStyle(PressScaleStyle())
+            .task(id: details.id) {
+                guard loadedFor != details.id, let token = details.commentsToken else { return }
+                loadedFor = details.id
+                first = nil
+                count = nil
+                if let page = try? await AppModel.shared.api.comments(token) {
+                    first = page.comments.first
+                    count = page.countText?.replacingOccurrences(of: " Comments", with: "")
+                }
+            }
+        }
+    }
+}
+
+/** The playlist being played: its name, where in it you are, and its videos. */
+private struct QueuePanel: View {
+    @Environment(\.theme) private var theme
+    let queue: PlaylistQueue
+    @State private var open = false
+
+    var body: some View {
+        let c = theme.colors
+        let player = AppModel.shared.player
+        let index = queue.videos.firstIndex { $0.id == player.video?.id }
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(theme.ease) { open.toggle() } } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(queue.title).font(KFont.titleSmall).foregroundStyle(c.ink).lineLimit(1)
+                        Text([queue.channelName, index.map { "\($0 + 1)/\(queue.videos.count)" }].compactMap { $0 }.joined(separator: " · "))
+                            .font(KFont.labelSmall)
+                            .foregroundStyle(c.ink3)
+                    }
+                    Spacer()
+                    Button { player.toggleShuffle() } label: {
+                        Image(systemName: "shuffle").foregroundStyle(player.shuffle ? c.accent : c.ink2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Shuffle")
+                    Image(systemName: open ? "chevron.up" : "chevron.down").foregroundStyle(c.ink2)
+                }
+                .padding(12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(Array(queue.videos.enumerated()), id: \.element.id) { offset, video in
+                                VideoRow(video: video, playlistId: queue.id, index: offset + 1, highlighted: video.id == player.video?.id)
+                                    .id(video.id)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 12)
+                    }
+                    .frame(maxHeight: 340)
+                    .onAppear { if let id = player.video?.id { reader.scrollTo(id, anchor: .center) } }
+                }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.glassStrong))
+        .padding(.horizontal, 14)
+        .padding(.bottom, 12)
+    }
+}

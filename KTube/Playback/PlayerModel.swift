@@ -1,0 +1,919 @@
+import AVFoundation
+import AVKit
+import MediaPlayer
+import Observation
+import SwiftUI
+import UIKit
+
+enum PlayerPresentation: Equatable {
+    case hidden, mini, expanded
+}
+
+/**
+ * The one player in the app. Videos play natively in AVPlayer from the HLS
+ * stream YouTube's iPhone app is given (or a downloaded file), the same
+ * player for the page, the mini player, full screen, Picture in Picture and
+ * the lock screen.
+ */
+@MainActor
+@Observable
+final class PlayerModel {
+    // ---------------------------------------------------------------- what --
+    var presentation: PlayerPresentation = .hidden
+    private(set) var fullscreen = false
+    private(set) var video: VideoItem?
+    private(set) var stream: StreamInfo?
+    private(set) var details: VideoDetails?
+    private(set) var loading = false
+    private(set) var error: String?
+    private(set) var playingOffline = false
+
+    // -------------------------------------------------------------- state --
+    private(set) var isPlaying = false
+    private(set) var buffering = false
+    private(set) var time: Double = 0
+    private(set) var duration: Double = 0
+    private(set) var buffered: Double = 0
+    private(set) var ended = false
+    /** Width ÷ height of the picture. */
+    private(set) var videoAspect: CGFloat = 16 / 9
+    var controlsVisible = true
+    /** Pinch: fill the screen, cutting the edges, instead of fitting the picture. */
+    var zoomToFill = false {
+        didSet { layer?.videoGravity = zoomToFill ? .resizeAspectFill : .resizeAspect }
+    }
+    private(set) var speed: Double = 1
+    /** Pressing and holding plays at twice the speed, as in YouTube. */
+    private(set) var boosted = false
+    private(set) var quality: VideoQuality = .auto
+    private(set) var captionTracks: [CaptionTrack] = []
+    private(set) var captionTrack: CaptionTrack?
+    private(set) var cue: CaptionCue?
+    private(set) var segments: [SponsorSegment] = []
+    private(set) var queue: PlaylistQueue?
+    private(set) var shuffle = false
+    var loop = false
+    private(set) var pipActive = false
+    /** Counting down to the next video, when autoplay is on. */
+    private(set) var upNextCountdown: Int?
+    /** While a clip is being chosen, play only this part, over and over. */
+    var loopRange: ClosedRange<Double>?
+
+    // ------------------------------------------------------------ plumbing --
+    let player = AVPlayer()
+    private unowned let model: AppModel
+    @ObservationIgnored private weak var layer: AVPlayerLayer?
+    @ObservationIgnored private var pip: AVPictureInPictureController?
+    private let pipDelegate = PiPDelegate()
+    @ObservationIgnored private var cues: [CaptionCue] = []
+    @ObservationIgnored private var skipped: Set<String> = []
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var itemObservations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var detailsTask: Task<Void, Never>?
+    @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    @ObservationIgnored private var hideControlsTask: Task<Void, Never>?
+    @ObservationIgnored private var lastRecorded: Double = -100
+    @ObservationIgnored private var retried = false
+    @ObservationIgnored private var played: [String] = []
+    @ObservationIgnored private var deviceTurnedLandscape = false
+    @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
+
+    init(model: AppModel) {
+        self.model = model
+        speed = model.settings.settings.speed
+        player.allowsExternalPlayback = true
+        player.automaticallyWaitsToMinimizeStalling = true
+        observePlayer()
+        setUpRemoteCommands()
+        observeApp()
+        pipDelegate.owner = self
+    }
+
+    // ============================================================ playing ==
+
+    func play(_ item: VideoItem, playlistId: String? = nil, startAt: Double? = nil, shuffle: Bool = false) {
+        let samePlaylist = playlistId != nil && playlistId == queue?.id
+        if !samePlaylist {
+            queue = nil
+            self.shuffle = shuffle
+        } else if shuffle {
+            self.shuffle = true
+        }
+        recordHistory(force: true)
+        cancelCountdown()
+        loadTask?.cancel()
+        detailsTask?.cancel()
+        video = item
+        details = nil
+        stream = nil
+        error = nil
+        ended = false
+        loading = true
+        time = startAt ?? 0
+        duration = Double(item.durationSeconds ?? 0)
+        buffered = 0
+        segments = []
+        skipped = []
+        cues = []
+        cue = nil
+        captionTracks = []
+        captionTrack = nil
+        loopRange = nil
+        retried = false
+        boosted = false
+        zoomToFill = false
+        lastRecorded = -100
+        nowPlayingArtwork = nil
+        played.removeAll { $0 == item.id }
+        played.append(item.id)
+        if presentation == .hidden || presentation == .mini, !fullscreen {
+            presentation = .expanded
+        }
+        player.replaceCurrentItem(with: nil)
+        showControls()
+        loadTask = Task { await load(item, playlistId: playlistId, startAt: startAt) }
+        detailsTask = Task { await loadDetails(item.id, playlistId: playlistId) }
+        Task { await loadSponsorSegments(item.id) }
+    }
+
+    private func load(_ item: VideoItem, playlistId: String?, startAt: Double?) async {
+        let settings = model.settings.settings
+        let resume = startAt ?? (settings.resumePlayback ? model.library.resumePosition(item.id) : nil)
+        // A downloaded copy plays from the phone, with no network at all.
+        if let local = model.downloads.localVideo(item.id) {
+            playingOffline = true
+            let file = model.downloads.fileURL(local)
+            let playerItem = AVPlayerItem(asset: AVURLAsset(url: file))
+            start(playerItem, at: resume)
+            if duration == 0 { duration = local.duration }
+            loading = false
+            // Captions and the storyboard still come from YouTube when online.
+            if let info = try? await model.api.player(item.id), !Task.isCancelled {
+                stream = info
+                setUpCaptions(info)
+            }
+            return
+        }
+        playingOffline = false
+        do {
+            let info = try await model.api.player(item.id)
+            guard !Task.isCancelled else { return }
+            guard info.isPlayable, info.hasStreams else {
+                throw PlayerError.unplayable(info.reason ?? "This video can't be played.")
+            }
+            stream = info
+            fill(from: info)
+            guard let playerItem = await makeItem(info) else {
+                throw PlayerError.unplayable("There's no stream of this video this iPhone can play.")
+            }
+            guard !Task.isCancelled else { return }
+            if info.duration > 0 { duration = info.duration }
+            start(playerItem, at: info.isLive ? nil : resume)
+            applyQuality()
+            applyLoudness(info)
+            setUpCaptions(info)
+            loading = false
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled else { return }
+            loading = false
+            self.error = error.localizedDescription
+            updateNowPlaying()
+        }
+    }
+
+    /** Fills in what a link or a notification didn't know about the video. */
+    private func fill(from info: StreamInfo) {
+        guard var current = video, current.id == info.videoId else { return }
+        if current.title.isEmpty { current.title = info.title }
+        if current.channelName == nil || current.channelName?.isEmpty == true { current.channelName = info.author }
+        if current.channelId == nil { current.channelId = info.channelId }
+        if current.durationSeconds == nil, info.duration > 0 { current.durationSeconds = Int(info.duration) }
+        if info.isLive { current.isLive = true }
+        video = current
+        updateNowPlaying()
+    }
+
+    private func makeItem(_ info: StreamInfo) async -> AVPlayerItem? {
+        let options: [String: Any] = [AVURLAssetHTTPUserAgentKey: info.client.streamUserAgent]
+        if let hls = info.hlsURL {
+            let item = AVPlayerItem(asset: AVURLAsset(url: hls, options: options))
+            item.preferredForwardBufferDuration = 0
+            return item
+        }
+        let maxHeight = effectiveQuality.rawValue > 0 ? effectiveQuality.rawValue : 1080
+        let pair = info.downloadPair(maxHeight: maxHeight)
+        guard let videoFormat = pair.video else { return nil }
+        let videoAsset = AVURLAsset(url: videoFormat.url, options: options)
+        guard let audioFormat = pair.audio else { return AVPlayerItem(asset: videoAsset) }
+        // Picture and sound come as two files: put them together without copying.
+        let audioAsset = AVURLAsset(url: audioFormat.url, options: options)
+        do {
+            let composition = AVMutableComposition()
+            async let videoTracks = videoAsset.loadTracks(withMediaType: .video)
+            async let audioTracks = audioAsset.loadTracks(withMediaType: .audio)
+            async let videoDuration = videoAsset.load(.duration)
+            guard let sourceVideo = try await videoTracks.first, let sourceAudio = try await audioTracks.first else { return nil }
+            let range = CMTimeRange(start: .zero, duration: try await videoDuration)
+            let v = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+            let a = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+            try v?.insertTimeRange(range, of: sourceVideo, at: .zero)
+            try a?.insertTimeRange(range, of: sourceAudio, at: .zero)
+            return AVPlayerItem(asset: composition)
+        } catch {
+            return info.bestMuxed.map { AVPlayerItem(asset: AVURLAsset(url: $0.url, options: options)) }
+        }
+    }
+
+    private func start(_ item: AVPlayerItem, at position: Double?) {
+        observe(item)
+        player.replaceCurrentItem(with: item)
+        if let position, position > 1 {
+            let target = CMTime(seconds: position, preferredTimescale: 600)
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
+            time = position
+        }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player.defaultRate = Float(speed)
+        player.playImmediately(atRate: Float(speed))
+        recordHistory(force: true)
+        updateNowPlaying()
+        loadArtwork()
+    }
+
+    private func loadDetails(_ id: String, playlistId: String?) async {
+        do {
+            let index = queue?.videos.firstIndex { $0.id == id }
+            let result = try await model.api.next(videoId: id, playlistId: playlistId, index: index)
+            guard !Task.isCancelled, video?.id == id else { return }
+            details = result
+            if var current = video {
+                if current.title.isEmpty { current.title = result.title }
+                if current.channelName == nil, let channel = result.channel { current.channelName = channel.title }
+                if current.channelId == nil { current.channelId = result.channel?.id }
+                if current.channelAvatar == nil { current.channelAvatar = result.channel?.avatar }
+                if current.viewsText == nil { current.viewsText = result.shortViewsText }
+                if current.publishedText == nil { current.publishedText = result.relativeDateText }
+                video = current
+            }
+            if let list = result.playlist {
+                if queue?.id == list.id, let existing = queue, existing.videos.count > list.videos.count {
+                    var merged = existing
+                    merged.currentIndex = existing.videos.firstIndex { $0.id == id }
+                    queue = merged
+                } else {
+                    queue = list
+                }
+            }
+            updateNowPlaying()
+        } catch {}
+    }
+
+    private func loadSponsorSegments(_ id: String) async {
+        let settings = model.settings.settings
+        guard settings.sponsorBlock else { return }
+        let categories = Set(settings.sponsorCategories.compactMap(SponsorCategory.init(rawValue:)))
+        guard !categories.isEmpty else { return }
+        let found = await SponsorBlock.segments(videoId: id, categories: categories)
+        guard video?.id == id else { return }
+        segments = found
+    }
+
+    func retry() {
+        guard let video else { return }
+        play(video, playlistId: queue?.id, startAt: time > 0 ? time : nil)
+    }
+
+    // =========================================================== controls ==
+
+    func togglePlay() {
+        if ended {
+            seek(to: 0)
+            ended = false
+            player.play()
+            return
+        }
+        if player.timeControlStatus == .paused { resume() } else { pause() }
+    }
+
+    func resume() {
+        cancelCountdown()
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player.playImmediately(atRate: Float(boosted ? 2 : speed))
+    }
+
+    func pause() {
+        player.pause()
+        recordHistory(force: true)
+    }
+
+    func seek(to seconds: Double, precise: Bool = true) {
+        let upper = duration > 0 ? duration : seconds
+        let target = max(0, min(seconds, upper))
+        time = target
+        ended = false
+        let tolerance = precise ? CMTime.zero : CMTime(seconds: 2, preferredTimescale: 600)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
+        updateNowPlaying()
+    }
+
+    func seek(by delta: Double) {
+        seek(to: time + delta)
+    }
+
+    func setSpeed(_ value: Double) {
+        speed = value
+        player.defaultRate = Float(value)
+        if player.timeControlStatus != .paused, !boosted { player.rate = Float(value) }
+        model.settings.update { $0.speed = value }
+        updateNowPlaying()
+    }
+
+    func beginBoost() {
+        guard !boosted, isPlaying || player.timeControlStatus != .paused else { return }
+        boosted = true
+        Haptics.tap()
+        player.rate = 2
+    }
+
+    func endBoost() {
+        guard boosted else { return }
+        boosted = false
+        if player.timeControlStatus != .paused { player.rate = Float(speed) }
+    }
+
+    func setQuality(_ value: VideoQuality) {
+        quality = value
+        if stream?.hlsURL != nil || playingOffline {
+            applyQuality()
+        } else if let video {
+            // Separate files: open the stream again at the new size, where it was.
+            play(video, playlistId: queue?.id, startAt: time)
+            quality = value
+        }
+    }
+
+    /** What to play at: the one picked for this video, or the setting for this network. */
+    private var effectiveQuality: VideoQuality {
+        if quality != .auto { return quality }
+        let settings = model.settings.settings
+        return model.metered ? settings.cellularQuality : settings.quality
+    }
+
+    private func applyQuality() {
+        guard let item = player.currentItem else { return }
+        let q = effectiveQuality
+        if q == .auto {
+            item.preferredMaximumResolution = .zero
+            item.preferredPeakBitRate = 0
+        } else {
+            let height = CGFloat(q.rawValue)
+            item.preferredMaximumResolution = CGSize(width: ceil(height * 16 / 9) + 2, height: height + 2)
+            item.preferredPeakBitRate = 0
+        }
+    }
+
+    private func applyLoudness(_ info: StreamInfo) {
+        guard model.settings.settings.normalizeVolume, let db = info.loudnessDb, db > 0 else {
+            player.volume = 1
+            return
+        }
+        player.volume = Float(max(0.3, pow(10, -db / 20)))
+    }
+
+    // ------------------------------------------------------------ captions --
+
+    private func setUpCaptions(_ info: StreamInfo) {
+        captionTracks = info.captions
+        guard model.settings.settings.captionsOn, !info.captions.isEmpty else { return }
+        let language = model.settings.settings.captionLanguage
+        let pick = info.captions.first { $0.languageCode == language && !$0.isAutoGenerated }
+            ?? info.captions.first { $0.languageCode.hasPrefix(language) }
+            ?? info.captions.first { !$0.isAutoGenerated }
+        if let pick { selectCaptions(pick) }
+    }
+
+    func selectCaptions(_ track: CaptionTrack?, translateTo: String? = nil) {
+        captionTrack = track
+        cues = []
+        cue = nil
+        guard let track else {
+            model.settings.update { $0.captionsOn = false }
+            return
+        }
+        model.settings.update {
+            $0.captionsOn = true
+            $0.captionLanguage = translateTo ?? track.languageCode
+        }
+        let id = video?.id
+        Task {
+            guard let data = try? await model.api.get(track.vttURL(translateTo: translateTo)), video?.id == id else { return }
+            cues = WebVTT.parse(String(decoding: data, as: UTF8.self))
+            cue = WebVTT.cue(in: cues, at: time)
+        }
+    }
+
+    // ------------------------------------------------------------- queue --
+
+    var nextVideo: VideoItem? {
+        if let queue, let index = queue.videos.firstIndex(where: { $0.id == video?.id }) {
+            if shuffle {
+                let remaining = queue.videos.filter { !played.contains($0.id) }
+                return remaining.randomElement()
+            }
+            if index + 1 < queue.videos.count { return queue.videos[index + 1] }
+        }
+        return upNext.first { !played.contains($0.id) && !$0.isLive && !$0.isUpcoming }
+    }
+
+    var previousVideo: VideoItem? {
+        if let queue, let index = queue.videos.firstIndex(where: { $0.id == video?.id }), index > 0 {
+            return queue.videos[index - 1]
+        }
+        return played.dropLast().last.flatMap { id in model.library.history.first { $0.video.id == id }?.video }
+    }
+
+    /** Related videos, without Shorts and with what's been watched here left out. */
+    var upNext: [VideoItem] {
+        guard let details else { return [] }
+        return details.related.compactMap { item -> VideoItem? in
+            if case .video(let v) = item { return v }
+            return nil
+        }
+    }
+
+    var currentChapter: Chapter? {
+        details?.chapters.last { $0.start <= time + 0.5 }
+    }
+
+    func playNext() {
+        guard let next = nextVideo else { return }
+        let list = queue.flatMap { q in q.videos.contains { $0.id == next.id } ? q.id : nil }
+        play(next, playlistId: list)
+    }
+
+    func playPrevious() {
+        if time > 5 {
+            seek(to: 0)
+            return
+        }
+        guard let previous = previousVideo else {
+            seek(to: 0)
+            return
+        }
+        let list = queue.flatMap { q in q.videos.contains { $0.id == previous.id } ? q.id : nil }
+        play(previous, playlistId: list)
+    }
+
+    func toggleShuffle() {
+        shuffle.toggle()
+    }
+
+    private func finished() {
+        recordHistory(force: true, completed: true)
+        if loop {
+            seek(to: 0)
+            player.play()
+            return
+        }
+        ended = true
+        showControls(autoHide: false)
+        let continuesPlaylist = queue != nil && nextVideo.map { n in queue!.videos.contains { $0.id == n.id } } == true
+        guard continuesPlaylist || model.settings.settings.autoplay, nextVideo != nil else { return }
+        if continuesPlaylist || pipActive || UIApplication.shared.applicationState != .active {
+            playNext()
+            return
+        }
+        upNextCountdown = 5
+        countdownTask = Task {
+            for left in stride(from: 4, through: 0, by: -1) {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                upNextCountdown = left
+            }
+            guard !Task.isCancelled else { return }
+            upNextCountdown = nil
+            playNext()
+        }
+    }
+
+    func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        upNextCountdown = nil
+    }
+
+    // ======================================================== presentation ==
+
+    func expand() {
+        presentation = .expanded
+        showControls()
+    }
+
+    func minimize() {
+        if fullscreen { exitFullscreen() }
+        presentation = .mini
+    }
+
+    func close() {
+        recordHistory(force: true)
+        cancelCountdown()
+        loadTask?.cancel()
+        detailsTask?.cancel()
+        if fullscreen { exitFullscreen() }
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        presentation = .hidden
+        video = nil
+        stream = nil
+        details = nil
+        queue = nil
+        error = nil
+        loopRange = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    /** Full screen: landscape for wide videos, the whole screen in portrait for tall ones. */
+    func enterFullscreen(_ orientation: UIInterfaceOrientationMask = .landscapeRight) {
+        guard presentation != .hidden else { return }
+        presentation = .expanded
+        fullscreen = true
+        deviceTurnedLandscape = UIDevice.current.orientation.isLandscape
+        showControls()
+        guard isPhone, videoAspect > 1.05 else { return }
+        AppDelegate.lock(orientation)
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if fullscreen { AppDelegate.allow(.landscape) }
+        }
+    }
+
+    func exitFullscreen() {
+        guard fullscreen else { return }
+        fullscreen = false
+        zoomToFill = false
+        if isPhone { AppDelegate.lock(.portrait) }
+        showControls()
+    }
+
+    func toggleFullscreen() {
+        if fullscreen { exitFullscreen() } else { enterFullscreen() }
+    }
+
+    /** Turning the phone on its side opens full screen, and upright again closes it, as in YouTube. */
+    private func deviceRotated() {
+        guard isPhone, model.settings.settings.rotateToFullscreen, presentation == .expanded else { return }
+        let orientation = UIDevice.current.orientation
+        if orientation.isLandscape {
+            if !fullscreen, videoAspect > 1.05 {
+                enterFullscreen(orientation == .landscapeLeft ? .landscapeRight : .landscapeLeft)
+            }
+            deviceTurnedLandscape = true
+        } else if orientation == .portrait, fullscreen, videoAspect > 1.05, deviceTurnedLandscape {
+            exitFullscreen()
+        }
+    }
+
+    // ------------------------------------------------------------ controls --
+
+    func showControls(autoHide: Bool = true) {
+        controlsVisible = true
+        scheduleHide(autoHide)
+    }
+
+    func toggleControls() {
+        if controlsVisible {
+            controlsVisible = false
+            hideControlsTask?.cancel()
+        } else {
+            showControls()
+        }
+    }
+
+    /** Keeps the controls up a while longer, after any touch on them. */
+    func touchedControls() {
+        scheduleHide(true)
+    }
+
+    private func scheduleHide(_ autoHide: Bool) {
+        hideControlsTask?.cancel()
+        guard autoHide else { return }
+        hideControlsTask = Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled, isPlaying, !ended else { return }
+            withAnimation(.easeOut(duration: 0.25)) { controlsVisible = false }
+        }
+    }
+
+    // ============================================================ observing ==
+
+    private func observePlayer() {
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated { self?.tick(t.seconds) }
+        }
+        observations.append(player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
+            let status = player.timeControlStatus
+            let waiting = player.reasonForWaitingToPlay
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let playing = status == .playing
+                let wasPlaying = self.isPlaying
+                self.isPlaying = status != .paused
+                self.buffering = status == .waitingToPlayAtSpecifiedRate && waiting != .noItemToPlay
+                if playing, !wasPlaying { self.scheduleHide(true) }
+                if !self.isPlaying { self.showControls(autoHide: false) }
+                self.updateNowPlaying()
+            }
+        })
+    }
+
+    private func observe(_ item: AVPlayerItem) {
+        itemObservations = []
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finished() }
+        }
+        itemObservations.append(item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            let status = item.status
+            let message = item.error?.localizedDescription
+            DispatchQueue.main.async {
+                guard let self, self.player.currentItem === item else { return }
+                if status == .readyToPlay {
+                    let seconds = item.duration.seconds
+                    if seconds.isFinite, seconds > 0 { self.duration = seconds }
+                } else if status == .failed {
+                    self.itemFailed(message)
+                }
+            }
+        })
+        itemObservations.append(item.observe(\.presentationSize, options: [.new]) { [weak self] item, _ in
+            let size = item.presentationSize
+            DispatchQueue.main.async {
+                guard let self, size.width > 0, size.height > 0 else { return }
+                self.videoAspect = size.width / size.height
+            }
+        })
+    }
+
+    private func itemFailed(_ message: String?) {
+        // Stream links expire after a few hours: fetch new ones once, and carry on where it was.
+        if !retried, let video, !playingOffline {
+            retried = true
+            let position = time
+            loadTask?.cancel()
+            loadTask = Task {
+                await load(video, playlistId: queue?.id, startAt: position)
+            }
+            return
+        }
+        error = message ?? "The video stopped loading."
+    }
+
+    private func tick(_ seconds: Double) {
+        guard seconds.isFinite, player.currentItem != nil else { return }
+        if !(player.currentItem?.seekableTimeRanges.isEmpty ?? true) || seconds > 0 {
+            time = seconds
+        }
+        if let range = player.currentItem?.loadedTimeRanges.last?.timeRangeValue {
+            buffered = (range.start + range.duration).seconds
+        }
+        if let loopRange, seconds >= loopRange.upperBound || seconds < loopRange.lowerBound - 1 {
+            seek(to: loopRange.lowerBound)
+        }
+        skipSponsors(at: seconds)
+        if !cues.isEmpty {
+            let next = WebVTT.cue(in: cues, at: seconds)
+            if next != cue { cue = next }
+        }
+        recordHistory()
+    }
+
+    private func skipSponsors(at seconds: Double) {
+        guard loopRange == nil, !segments.isEmpty else { return }
+        for segment in segments where seconds >= segment.start && seconds < segment.end - 0.5 && !skipped.contains(segment.uuid) {
+            skipped.insert(segment.uuid)
+            seek(to: segment.end)
+            if model.settings.settings.sponsorNotify {
+                model.messages.show("Skipped \(segment.category.label.lowercased())")
+            }
+            break
+        }
+    }
+
+    /** Undo the last skip: back to where the segment starts. */
+    func unskip(_ segment: SponsorSegment) {
+        seek(to: segment.start)
+    }
+
+    private func recordHistory(force: Bool = false, completed: Bool = false) {
+        guard let video, !video.title.isEmpty || stream != nil else { return }
+        let position = completed ? duration : time
+        guard force || abs(position - lastRecorded) >= 10 else { return }
+        guard position > 1 || completed else { return }
+        lastRecorded = position
+        var entry = video
+        if entry.thumbnail == nil { entry.thumbnail = Thumbnails.video(entry.id) }
+        model.library.recordWatch(entry, position: position, duration: duration)
+    }
+
+    private func observeApp() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.enteredBackground() }
+        }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.enteringForeground() }
+        }
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        center.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.deviceRotated() }
+        }
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .ended,
+                  let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
+                  AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) else { return }
+            MainActor.assumeIsolated { self?.resume() }
+        }
+    }
+
+    private func enteredBackground() {
+        recordHistory(force: true)
+        guard video != nil, !pipActive else { return }
+        if model.settings.settings.backgroundPlay {
+            // Keep the sound going: a player with no picture to draw isn't paused by iOS.
+            layer?.player = nil
+        } else {
+            player.pause()
+        }
+    }
+
+    private func enteringForeground() {
+        layer?.player = player
+    }
+
+    // =================================================== picture in picture ==
+
+    /** The view the picture is drawn in, which Picture in Picture takes over. */
+    func attach(_ newLayer: AVPlayerLayer) {
+        guard layer !== newLayer else { return }
+        layer = newLayer
+        newLayer.player = player
+        newLayer.videoGravity = zoomToFill ? .resizeAspectFill : .resizeAspect
+        guard AVPictureInPictureController.isPictureInPictureSupported(),
+              let controller = AVPictureInPictureController(playerLayer: newLayer) else { return }
+        controller.delegate = pipDelegate
+        controller.canStartPictureInPictureAutomaticallyFromInline = model.settings.settings.autoPiP
+        pip = controller
+    }
+
+    var canPiP: Bool { pip?.isPictureInPicturePossible ?? false }
+
+    func togglePiP() {
+        guard let pip else { return }
+        if pip.isPictureInPictureActive { pip.stopPictureInPicture() } else { pip.startPictureInPicture() }
+    }
+
+    func updatePiPSetting() {
+        pip?.canStartPictureInPictureAutomaticallyFromInline = model.settings.settings.autoPiP
+    }
+
+    fileprivate func pipChanged(_ active: Bool) {
+        pipActive = active
+        if active, presentation == .expanded, !fullscreen { presentation = .mini }
+    }
+
+    fileprivate func restoreFromPiP() {
+        presentation = .expanded
+    }
+
+    // ========================================================== lock screen ==
+
+    private func setUpRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.resume() }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.pause() }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.togglePlay() }
+            return .success
+        }
+        center.skipForwardCommand.preferredIntervals = [10]
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.seek(by: 10) }
+            return .success
+        }
+        center.skipBackwardCommand.preferredIntervals = [10]
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.seek(by: -10) }
+            return .success
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            MainActor.assumeIsolated { self?.seek(to: event.positionTime) }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.playNext() }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.playPrevious() }
+            return .success
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard let video else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: video.title,
+            MPMediaItemPropertyArtist: video.channelName ?? "",
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: time,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? (boosted ? 2 : speed) : 0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+        ]
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if video.isLive { info[MPNowPlayingInfoPropertyIsLiveStream] = true }
+        if let nowPlayingArtwork { info[MPMediaItemPropertyArtwork] = nowPlayingArtwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
+    }
+
+    private func loadArtwork() {
+        guard let video else { return }
+        let id = video.id
+        Task {
+            let url = Thumbnails.video(id, quality: "mqdefault")
+            guard let image = await ImageLoader.shared.image(url, pixelSize: 640), self.video?.id == id else { return }
+            nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            updateNowPlaying()
+        }
+    }
+}
+
+enum PlayerError: LocalizedError {
+    case unplayable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unplayable(let reason): return reason
+        }
+    }
+}
+
+/** Picture in Picture reports here; a plain object, so the model can stay observable. */
+private final class PiPDelegate: NSObject, AVPictureInPictureControllerDelegate {
+    weak var owner: PlayerModel?
+
+    func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        Task { @MainActor in owner?.pipChanged(true) }
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        Task { @MainActor in owner?.pipChanged(false) }
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        Task { @MainActor in
+            owner?.restoreFromPiP()
+            completionHandler(true)
+        }
+    }
+}
+
+/** The picture: an AVPlayerLayer, in a view of its own. */
+struct PlayerLayerView: UIViewRepresentable {
+    let model: PlayerModel
+
+    final class LayerView: UIView {
+        override static var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    func makeUIView(context: Context) -> LayerView {
+        let view = LayerView()
+        view.backgroundColor = .black
+        view.isUserInteractionEnabled = false
+        model.attach(view.playerLayer)
+        return view
+    }
+
+    func updateUIView(_ view: LayerView, context: Context) {
+        if UIApplication.shared.applicationState != .background, view.playerLayer.player == nil {
+            view.playerLayer.player = model.player
+        }
+    }
+}

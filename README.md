@@ -1,1 +1,66 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="KTube icon"></p>
+
 # KTube
+
+A YouTube app for iPhone and iPad, in the family of Kinema and Kultr.
+Videos play natively in Apple's own player, with no ads and no tracking,
+and you can download them or save clips.
+
+## What it does
+
+- **Native playback.** Videos stream as HLS straight into AVPlayer (not a web
+  page), up to 4K where the iPhone can decode it, with Picture in Picture,
+  AirPlay, background audio and the lock screen controls.
+- **No ads, no tracking.** Ads are left out of every feed and never played.
+  KTube has no analytics or tracking code and doesn't send YouTube's
+  watch-time and ad pings. Shared links lose their tracking parameters.
+  SponsorBlock skips sponsor reads, privately.
+- **Download** a video (MP4 up to 1080p, or just the sound as M4A) to watch
+  offline. Downloads appear in the Files app and can go to Photos.
+- **Clip** any part of a video, up to three minutes, into a video of its own.
+- **YouTube's gestures.** Swipe the video up for full screen and down to
+  leave it; drag the page down into the mini player and the mini player up
+  again (or down to close it); double-tap the sides to skip, keep tapping to
+  skip further; press and hold for 2× speed; pinch to fill the screen; turn
+  the phone sideways for full screen.
+- **Sign in (optional)** on Google's own page for your feed, subscriptions,
+  playlists, likes and Watch Later. Without an account, KTube builds a home
+  feed on the phone from what you watch and the channels you follow.
+- Comments, chapters, captions (with translation), playlists, search filters,
+  history and Watch Later kept on the phone, Kinema's look with liquid glass on
+  iOS 26 and four app icons.
+
+## Install
+
+Download `KTube.ipa` from the latest release and sideload it with Sideloadly,
+AltStore or SideStore. Step by step: [docs/INSTALL.md](docs/INSTALL.md).
+
+## Signing in, and the risk to your account
+
+KTube's sign-in is Google's own web page in a web view that is Safari in
+every way the page can see (the same engine, user agent and cookie store,
+nothing injected). Afterwards KTube talks to YouTube exactly as youtube.com
+does in Safari, with the same client name, version and signature, and lets
+youtube.com refresh the session now and then, as a browser does. Videos are
+fetched without your account, so what you watch isn't linked to it.
+
+That keeps KTube as close to a normal browser as an app can be, but no
+third-party YouTube app can promise Google won't notice it. Using one breaks
+YouTube's terms of service. If your account matters to you, use KTube signed
+out (subscriptions then stay on the phone), or sign in with a second account.
+
+## Building
+
+- `KTubeCore/`: the YouTube client, parsers, SponsorBlock and captions as a
+  Swift package. `swift test --package-path KTubeCore` runs on macOS and
+  Linux; `KTUBE_LIVE=1` adds tests against the real YouTube.
+- `KTube/`: the SwiftUI app (iOS 17+). Open `KTube.xcodeproj` in Xcode 16 or
+  later.
+- `tools/make_icon.py` draws the app icons and the logo.
+- Every push to `main` builds an unsigned IPA and publishes it as a release
+  (`.github/workflows/ios.yml`).
+
+## License
+
+GPL-3.0. KTube isn't made by or connected with YouTube or Google. YouTube is a
+trademark of Google LLC.

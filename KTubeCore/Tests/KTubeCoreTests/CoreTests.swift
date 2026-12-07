@@ -1,0 +1,131 @@
+import XCTest
+@testable import KTubeCore
+
+final class CoreTests: XCTestCase {
+    func testHashes() {
+        XCTAssertEqual(Hashing.sha1Hex("abc"), "a9993e364706816aba3e25717850c26c9cd0d89d")
+        XCTAssertEqual(Hashing.sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertEqual(Hashing.sha1Hex(""), "da39a3ee5e6b4b0d3255bfef95601890afd80709")
+        let long = String(repeating: "a", count: 1000)
+        XCTAssertEqual(Hashing.sha256Hex(long), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3")
+    }
+
+    func testAuthorization() {
+        let session = WebSession(cookies: ["SAPISID": "abc", "__Secure-3PAPISID": "abc", "__Secure-1PAPISID": "abc"])
+        let header = session.authorization(now: Date(timeIntervalSince1970: 1_700_000_000))!
+        let expected = Hashing.sha1Hex("1700000000 abc https://www.youtube.com")
+        XCTAssertTrue(header.hasPrefix("SAPISIDHASH 1700000000_\(expected) SAPISID1PHASH"))
+        XCTAssertTrue(header.contains("SAPISID3PHASH 1700000000_\(expected)"))
+        var withUser = session
+        withUser.userSessionId = "42"
+        XCTAssertTrue(withUser.authorization(now: Date(timeIntervalSince1970: 1_700_000_000))!.hasSuffix("_u"))
+    }
+
+    func testCookieRefresh() {
+        var session = WebSession(cookies: ["SAPISID": "a", "SIDTS": "old"])
+        let changed = session.absorb(setCookieHeaders: ["SIDTS=new; Path=/; Secure\nTRACKER=1; Path=/"])
+        XCTAssertTrue(changed)
+        XCTAssertEqual(session.cookies["SIDTS"], "new")
+        XCTAssertNil(session.cookies["TRACKER"])
+    }
+
+    func testFormat() {
+        XCTAssertEqual(Format.parseDuration("4:04"), 244)
+        XCTAssertEqual(Format.parseDuration("1:02:03"), 3723)
+        XCTAssertNil(Format.parseDuration("LIVE"))
+        XCTAssertEqual(Format.clock(3723), "1:02:03")
+        XCTAssertEqual(Format.clock(5), "0:05")
+        XCTAssertEqual(Format.compact(1_234_567), "1.2M")
+        XCTAssertEqual(Format.compact(12_345), "12.3K")
+        XCTAssertEqual(Format.compact(999), "999")
+        XCTAssertEqual(Format.parseCount("1.2M views"), 1_200_000)
+        XCTAssertEqual(Format.parseCount("1,234 views"), 1234)
+        XCTAssertEqual(Format.parseCount("746 replies"), 746)
+        XCTAssertEqual(Format.parseTimestamp("1h2m3s"), 3723)
+        XCTAssertEqual(Format.parseTimestamp("83"), 83)
+        XCTAssertEqual(Format.parseTimestamp("1:23"), 83)
+    }
+
+    func testLinks() {
+        XCTAssertEqual(Links.parse("https://youtu.be/dQw4w9WgXcQ?si=abc&t=43"), .video("dQw4w9WgXcQ", start: 43, playlist: nil))
+        XCTAssertEqual(Links.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123"), .video("dQw4w9WgXcQ", start: nil, playlist: "PL123"))
+        XCTAssertEqual(Links.parse("youtube.com/shorts/dQw4w9WgXcQ"), .video("dQw4w9WgXcQ", start: nil, playlist: nil))
+        XCTAssertEqual(Links.parse("https://m.youtube.com/playlist?list=PLx"), .playlist("PLx"))
+        XCTAssertEqual(Links.parse("https://www.youtube.com/@RickAstleyYT"), .unresolved("https://www.youtube.com/@RickAstleyYT"))
+        XCTAssertEqual(Links.parse("https://www.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw"), .channel("UCuAXFkgsw1L7xaCfnd5JJOw"))
+        XCTAssertNil(Links.parse("hello world"))
+        XCTAssertEqual(Links.share(videoId: "dQw4w9WgXcQ", at: 30).absoluteString, "https://youtu.be/dQw4w9WgXcQ?t=30")
+        XCTAssertEqual(Links.clean(URL(string: "https://youtu.be/x?si=abc&t=3")!).absoluteString, "https://youtu.be/x?t=3")
+    }
+
+    func testSearchParams() {
+        XCTAssertNil(SearchFilter().params)
+        XCTAssertEqual(SearchFilter(kind: .video).params, "EgIQAQ==")
+        XCTAssertEqual(SearchFilter(sort: .uploadDate).params, "CAI=")
+        XCTAssertEqual(SearchFilter(live: true).params, "EgJAAQ==")
+        XCTAssertEqual(SearchFilter(sort: .uploadDate, kind: .video).params, "CAISAhAB")
+    }
+
+    func testStoryboard() {
+        let spec = "https://i.ytimg.com/sb/ID/storyboard3_L$L/$N.jpg?sqp=x|48#27#100#10#10#0#default#rs$A|80#45#108#10#10#2000#M$M#rs$B|160#90#108#5#5#2000#M$M#rs$C"
+        let board = Storyboard.parse(spec: spec, duration: 213)!
+        XCTAssertEqual(board.width, 160)
+        XCTAssertEqual(board.columns, 5)
+        let frame = board.frame(at: 61)!
+        // Frame 30: sheet 1 (25 per sheet), the 6th on it: column 0, row 1.
+        XCTAssertEqual(frame.url.absoluteString, "https://i.ytimg.com/sb/ID/storyboard3_L2/M1.jpg?sqp=x&sigh=rs$C")
+        XCTAssertEqual(frame.column, 0)
+        XCTAssertEqual(frame.row, 1)
+    }
+
+    func testVTT() {
+        let vtt = """
+        WEBVTT
+        Kind: captions
+        Language: en
+
+        00:00:01.360 --> 00:00:03.040
+        [<c>Music</c>]
+
+        00:00:18.640 --> 00:00:21.880 align:start position:0%
+        We&#39;re no strangers to love
+        """
+        let cues = WebVTT.parse(vtt)
+        XCTAssertEqual(cues.count, 2)
+        XCTAssertEqual(cues[0].text, "[Music]")
+        XCTAssertEqual(cues[1].text, "We're no strangers to love")
+        XCTAssertEqual(WebVTT.cue(in: cues, at: 20)?.start, 18.64)
+        XCTAssertNil(WebVTT.cue(in: cues, at: 10))
+    }
+
+    func testDescriptionChapters() {
+        let text = "Intro\n0:00 Start\n1:30 - Middle part\n12:05 End\nthanks"
+        let chapters = DescriptionChapters.parse(text)
+        XCTAssertEqual(chapters.map(\.start), [0, 90, 725])
+        XCTAssertEqual(chapters[1].title, "Middle part")
+    }
+
+    func testSuggestions() {
+        let raw = #"window.google.ac.h(["lofi",[["lofi",0,[512]],["lofi girl",0,[512]]],{"k":1}])"#
+        XCTAssertEqual(Suggestions.parse(raw), ["lofi", "lofi girl"])
+    }
+
+    func testFeedParse() {
+        let xml = """
+        <feed><author><name>Rick &amp; Co</name></author>
+        <entry><id>yt:video:abcdefghijk</id><yt:videoId>abcdefghijk</yt:videoId><yt:channelId>UCuAXFkgsw1L7xaCfnd5JJOw</yt:channelId><title>Hello &amp; bye</title><link rel="alternate" href="https://www.youtube.com/shorts/abcdefghijk"/><author><name>Rick</name></author><published>2026-12-03T14:32:58+00:00</published><media:statistics views="1234"/></entry>
+        </feed>
+        """
+        let entries = ChannelFeed.parse(xml)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].video.title, "Hello & bye")
+        XCTAssertTrue(entries[0].video.isShort)
+        XCTAssertEqual(entries[0].video.viewsText, "1.2K views")
+    }
+
+    func testMix() {
+        let a = [VideoItem(id: "a1", title: ""), VideoItem(id: "a2", title: "")]
+        let b = [VideoItem(id: "b1", title: ""), VideoItem(id: "a1", title: ""), VideoItem(id: "b3", title: "")]
+        XCTAssertEqual(LocalRecommendations.mix([a, b], watched: ["b1"]).map(\.id), ["a1", "a2", "b3"])
+    }
+}

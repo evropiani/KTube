@@ -1,0 +1,169 @@
+import Foundation
+
+/**
+ * Who KTube says it is when it talks to YouTube.
+ *
+ * Browsing (feeds, search, channels, comments, the account) speaks as
+ * youtube.com in Safari: the same client, version and user agent as the
+ * web page, with the same cookies the sign-in page set. To Google that's one
+ * more Safari tab. Playback speaks as YouTube's own iPhone app, which is given
+ * HLS streams AVPlayer plays natively, without ever sending the account's
+ * cookies, so nothing that's watched is tied to the account.
+ */
+public struct ClientProfile: Sendable, Hashable {
+    public var name: String
+    public var version: String
+    /** The number in X-YouTube-Client-Name. */
+    public var id: Int
+    public var userAgent: String
+    public var host: String
+    /** Extra fields for `context.client` (device, OS). */
+    public var extra: [String: String]
+    public var intExtra: [String: Int]
+
+    public init(name: String, version: String, id: Int, userAgent: String, host: String = "www.youtube.com", extra: [String: String] = [:], intExtra: [String: Int] = [:]) {
+        self.name = name
+        self.version = version
+        self.id = id
+        self.userAgent = userAgent
+        self.host = host
+        self.extra = extra
+        self.intExtra = intExtra
+    }
+
+    /** Safari on a Mac, the browser iPads also claim to be. */
+    public static let safariUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15"
+
+    /** youtube.com, as the page itself calls it. The version is refreshed from the page at start. */
+    public static func web(version: String = "2.20261203.03.00") -> ClientProfile {
+        ClientProfile(
+            name: "WEB",
+            version: version,
+            id: 1,
+            userAgent: safariUserAgent,
+            extra: ["platform": "DESKTOP", "browserName": "Safari", "browserVersion": "26.1", "osName": "Macintosh", "osVersion": "10_15_7", "clientFormFactor": "UNKNOWN_FORM_FACTOR"]
+        )
+    }
+
+    /** YouTube's iPhone app. Its player answers with HLS, which AVPlayer plays as is. */
+    public static let ios = ClientProfile(
+        name: "IOS",
+        version: "20.10.4",
+        id: 5,
+        userAgent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        host: "youtubei.googleapis.com",
+        extra: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]
+    )
+
+    /** YouTube on a VR headset: direct file links without signatures, the fallback when the iPhone app is refused. */
+    public static let androidVR = ClientProfile(
+        name: "ANDROID_VR",
+        version: "1.62.27",
+        id: 28,
+        userAgent: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        host: "youtubei.googleapis.com",
+        extra: ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L"],
+        intExtra: ["androidSdkVersion": 32]
+    )
+
+    /** YouTube's Android app: a second fallback for playback. */
+    public static let android = ClientProfile(
+        name: "ANDROID",
+        version: "20.10.38",
+        id: 3,
+        userAgent: "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip",
+        host: "youtubei.googleapis.com",
+        extra: ["osName": "Android", "osVersion": "11"],
+        intExtra: ["androidSdkVersion": 30]
+    )
+
+    /** The user agent AVPlayer should send when fetching streams this client was given. */
+    public var streamUserAgent: String { userAgent }
+}
+
+/**
+ * The parts of a youtube.com session: the version of the page, the visitor
+ * id it was given, and when signed in, the cookies and session ids its
+ * requests carry.
+ */
+public struct WebSession: Codable, Sendable, Equatable {
+    public var clientVersion: String
+    public var visitorData: String?
+    public var hl: String
+    public var gl: String
+    /** Cookies for .youtube.com, by name. Empty when signed out. */
+    public var cookies: [String: String]
+    /** The signed-in user's session id, which youtube.com mixes into its signature. */
+    public var userSessionId: String?
+    /** The secondary channel (brand account) in use, if any. */
+    public var delegatedSessionId: String?
+    public var sessionIndex: String
+
+    public init(clientVersion: String = ClientProfile.web().version, visitorData: String? = nil, hl: String = "en", gl: String = "US", cookies: [String: String] = [:], userSessionId: String? = nil, delegatedSessionId: String? = nil, sessionIndex: String = "0") {
+        self.clientVersion = clientVersion
+        self.visitorData = visitorData
+        self.hl = hl
+        self.gl = gl
+        self.cookies = cookies
+        self.userSessionId = userSessionId
+        self.delegatedSessionId = delegatedSessionId
+        self.sessionIndex = sessionIndex
+    }
+
+    public var isSignedIn: Bool {
+        cookies["SAPISID"] != nil || cookies["__Secure-3PAPISID"] != nil
+    }
+
+    public var cookieHeader: String? {
+        guard !cookies.isEmpty else { return nil }
+        return cookies.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+    }
+
+    /**
+     * The Authorization header youtube.com sends when signed in: a SHA-1 of
+     * the time, the SAPISID cookie and the origin, once for each of the
+     * three SAPISID cookies it has.
+     */
+    public func authorization(origin: String = "https://www.youtube.com", now: Date = Date()) -> String? {
+        let timestamp = String(Int(now.timeIntervalSince1970))
+        let schemes: [(String, String?)] = [
+            ("SAPISIDHASH", cookies["SAPISID"] ?? cookies["__Secure-3PAPISID"]),
+            ("SAPISID1PHASH", cookies["__Secure-1PAPISID"]),
+            ("SAPISID3PHASH", cookies["__Secure-3PAPISID"]),
+        ]
+        let parts = schemes.compactMap { scheme, sid -> String? in
+            guard let sid else { return nil }
+            var input: [String] = []
+            if let userSessionId { input.append(userSessionId) }
+            input.append(contentsOf: [timestamp, sid, origin])
+            var hash = "\(timestamp)_\(Hashing.sha1Hex(input.joined(separator: " ")))"
+            if userSessionId != nil { hash += "_u" }
+            return "\(scheme) \(hash)"
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /** Takes the cookies a response set (`Set-Cookie`), so the session stays fresh. */
+    public mutating func absorb(setCookieHeaders headers: [String]) -> Bool {
+        var changed = false
+        for header in headers {
+            // Several cookies can share one header, split by ", " before a name=.
+            for raw in header.components(separatedBy: CharacterSet(charactersIn: "\n")) {
+                guard let first = raw.split(separator: ";").first else { continue }
+                let pair = first.split(separator: "=", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
+                guard pair.count == 2, !pair[0].isEmpty else { continue }
+                let lower = raw.lowercased()
+                let expired = lower.contains("max-age=0") || lower.contains("expires=thu, 01 jan 1970") || lower.contains("expires=thu, 01-jan-1970")
+                if expired {
+                    if cookies.removeValue(forKey: pair[0]) != nil { changed = true }
+                } else if cookies[pair[0]] != nil, cookies[pair[0]] != pair[1] {
+                    // Only cookies the session already has are kept fresh; new
+                    // tracking cookies a response tries to set are not taken.
+                    cookies[pair[0]] = pair[1]
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
+}
