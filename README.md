@@ -9,8 +9,8 @@ and you can download them or save clips.
 ## What it does
 
 - **Native playback.** Videos stream as HLS straight into AVPlayer (not a web
-  page), the streams YouTube gives its own iPhone app, with Picture in Picture,
-  AirPlay, background audio and the lock screen controls.
+  page), the streams YouTube gives its own Apple Vision Pro app, with Picture
+  in Picture, AirPlay, background audio and the lock screen controls.
 - **No ads, no tracking.** Ads are left out of every feed and never played.
   KTube has no analytics or tracking code and doesn't send YouTube's
   watch-time and ad pings. Shared links lose their tracking parameters.

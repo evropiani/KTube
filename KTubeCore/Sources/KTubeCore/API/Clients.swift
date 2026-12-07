@@ -6,9 +6,10 @@ import Foundation
  * Browsing (feeds, search, channels, comments, the account) speaks as
  * youtube.com in Safari: the same client, version and user agent as the
  * web page, with the same cookies the sign-in page set. To Google that's one
- * more Safari tab. Playback speaks as YouTube's own iPhone app, which is given
- * HLS streams AVPlayer plays natively, without ever sending the account's
- * cookies, so nothing that's watched is tied to the account.
+ * more Safari tab. Playback speaks as YouTube's app on Apple Vision Pro (with
+ * YouTube's iPhone apps as fallbacks), which is given HLS streams AVPlayer
+ * plays natively, without ever sending the account's cookies, so nothing
+ * that's watched is tied to the account.
  */
 public struct ClientProfile: Sendable, Hashable {
     public var name: String
@@ -45,7 +46,31 @@ public struct ClientProfile: Sendable, Hashable {
         )
     }
 
-    /** YouTube's iPhone app. Its player answers with HLS, which AVPlayer plays as is. */
+    /**
+     * YouTube on Apple Vision Pro, the first choice for playback: it is given
+     * HLS (H.264 up to 1080p, VP9 up to 4K) and plain file links, and unlike
+     * YouTube's other apps it isn't asked for a proof-of-origin token.
+     * "Made for kids" videos aren't given to it.
+     */
+    public static let visionOS = ClientProfile(
+        name: "VISIONOS",
+        version: "1.02",
+        id: 101,
+        userAgent: visionUserAgent,
+        extra: ["deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.5.23O471", "userAgent": visionUserAgent]
+    )
+    static let visionUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+
+    /** YouTube's app for creators on iPhone: H.264 and AAC only, and it plays what the Vision Pro app isn't given. */
+    public static let iosProducer = ClientProfile(
+        name: "IOS_PRODUCER",
+        version: "0.147.945",
+        id: 92,
+        userAgent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        extra: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82", "userAgent": "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"]
+    )
+
+    /** YouTube's iPhone app: HLS for live streams and some videos. */
     public static let ios = ClientProfile(
         name: "IOS",
         version: "20.10.4",
@@ -55,7 +80,7 @@ public struct ClientProfile: Sendable, Hashable {
         extra: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]
     )
 
-    /** YouTube on a VR headset: direct file links without signatures, the fallback when the iPhone app is refused. */
+    /** YouTube on a VR headset: direct file links without signatures, the last fallback. */
     public static let androidVR = ClientProfile(
         name: "ANDROID_VR",
         version: "1.62.27",
@@ -64,17 +89,6 @@ public struct ClientProfile: Sendable, Hashable {
         host: "youtubei.googleapis.com",
         extra: ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L"],
         intExtra: ["androidSdkVersion": 32]
-    )
-
-    /** YouTube's Android app: a second fallback for playback. */
-    public static let android = ClientProfile(
-        name: "ANDROID",
-        version: "20.10.38",
-        id: 3,
-        userAgent: "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip",
-        host: "youtubei.googleapis.com",
-        extra: ["osName": "Android", "osVersion": "11"],
-        intExtra: ["androidSdkVersion": 30]
     )
 
     /** The user agent AVPlayer should send when fetching streams this client was given. */

@@ -55,6 +55,6 @@ These apply to every evropiani repository, public or private.
   simulator on branches, and on `main` builds the unsigned `KTube.ipa` and
   publishes it as the release for `MARKETING_VERSION`. Release notes live in
   `.github/release-notes/v<version>.md`.
-- Playback asks YouTube as its iPhone app (HLS, played by AVPlayer) without
-  the account's cookies; browsing speaks as youtube.com in Safari with them.
-  Keep those two apart.
+- Playback asks YouTube as its Apple Vision Pro app, then its iPhone apps
+  (HLS, played by AVPlayer), without the account's cookies; browsing speaks
+  as youtube.com in Safari with them. Keep those two apart.
