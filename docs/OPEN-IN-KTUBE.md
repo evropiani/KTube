@@ -1,14 +1,18 @@
 # Open YouTube links in KTube from the Share menu
 
-KTube opens links of the form `ktube://open?url=<YouTube link>`. iOS doesn't let
-a sideloaded app take over youtube.com links by itself (those belong to YouTube),
-so a small Shortcut does the hand-over: share a link, pick **Open in KTube**, and
-KTube plays it.
+Since 1.5.0, KTube is in the share sheet itself: share a link from the YouTube
+app (Share › More), Safari or any other app and tap **KTube**. If it isn't in
+the row of apps, scroll to the end, tap **More** and turn it on.
 
-It works from the YouTube app (Share › More), Safari, Messages, Mail and any app
-with the iOS share sheet. Videos, Shorts, live streams, playlists, channels
-(`@handle` too), searches and hashtags all open; `youtu.be`, `m.youtube.com` and
-`music.youtube.com` links included.
+The share button is an app extension. If your sideloading tool removed it (for
+example Sideloadly's "Remove app extensions", or to save an App ID on a free
+Apple ID), the Shortcut below does the same. KTube opens links of the form
+`ktube://open?url=<YouTube link>`, and the Shortcut builds one from whatever
+you share.
+
+Videos, Shorts, live streams, playlists, channels (`@handle` too), searches
+and hashtags all open; `youtu.be`, `m.youtube.com` and `music.youtube.com`
+links included.
 
 ## Build the shortcut (about a minute, once)
 

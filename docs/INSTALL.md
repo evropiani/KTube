@@ -295,6 +295,11 @@ a week and reinstall as described above. It takes a minute.
   and Kultr together count as two).
 - At most **10 new app IDs per 7 days**. Reinstalling KTube doesn't use a new
   one, but installing lots of different apps does.
+- KTube's share button (KTube in the share sheet) is an app extension with
+  an app ID of its own, so KTube uses **two** of the three app IDs. AltStore
+  and SideStore ask whether to keep it; if you need the slot, remove the
+  extension and use the Shortcut in [OPEN-IN-KTUBE.md](OPEN-IN-KTUBE.md)
+  instead.
 - The 7-day expiry described above.
 
 A paid **Apple Developer Program** membership ($99/year) removes these limits

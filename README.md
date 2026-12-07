@@ -46,8 +46,10 @@ AltStore or SideStore. Step by step: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Open YouTube links in KTube
 
-A small Shortcut adds **Open in KTube** to the Share menu of the YouTube app,
-Safari and other apps: [docs/OPEN-IN-KTUBE.md](docs/OPEN-IN-KTUBE.md).
+KTube is in the share sheet: share a YouTube link from the YouTube app
+(Share › More), Safari or any other app and tap **KTube**. If your sideloading
+tool removed the app's extension, a Shortcut does the same:
+[docs/OPEN-IN-KTUBE.md](docs/OPEN-IN-KTUBE.md).
 
 ## Signing in, and the risk to your account
 
