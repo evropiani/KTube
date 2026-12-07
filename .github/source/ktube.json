@@ -1,0 +1,40 @@
+{
+  "subtitle": "YouTube with no ads, native playback and downloads.",
+  "localizedDescription": "KTube is a YouTube app for iPhone and iPad, in the family of Kultr and Kinema. Videos play natively in Apple's own player, with no ads and no tracking.\n\n• Native playback in Apple's player, with Picture in Picture, AirPlay, background audio and the Lock Screen controls.\n• No ads and no tracking. SponsorBlock skips sponsor reads, and shared links lose their tracking parameters.\n• Download videos (MP4 up to 1080p, or just the sound) to watch offline, and clip any part of a video, up to three minutes.\n• YouTube's gestures: swipe for full screen and the mini player, double-tap to skip, press and hold for 2× speed, pinch to fill the screen.\n• Shorts in their own tab, full screen, loaded ahead so they start at once.\n• Dubbed videos play in their original language, or the one you pick.\n• A queue, a sleep timer, chapters, captions translated into any language, live chat, ambient mode and Watch on TV.\n• Sign in on Google's own page for your feed, subscriptions, playlists and Watch Later, if you like. Without an account, KTube builds a home feed on the phone from what you watch.\n• Liquid glass on iOS 26 and four app icons.\n\nFree and open source: github.com/evropiani/KTube",
+  "iconURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/icon.png",
+  "tintColor": "#C2410C",
+  "screenshots": [
+    {
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/1-watch.jpg",
+      "width": 1206,
+      "height": 2622
+    },
+    {
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/2-mini.jpg",
+      "width": 1206,
+      "height": 2622
+    },
+    {
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/3-search.jpg",
+      "width": 1206,
+      "height": 2622
+    },
+    {
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/4-channel.jpg",
+      "width": 1206,
+      "height": 2622
+    },
+    {
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/5-library.jpg",
+      "width": 1206,
+      "height": 2622
+    }
+  ],
+  "screenshotURLs": [
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/1-watch.jpg",
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/2-mini.jpg",
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/3-search.jpg",
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/4-channel.jpg",
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/5-library.jpg"
+  ]
+}
