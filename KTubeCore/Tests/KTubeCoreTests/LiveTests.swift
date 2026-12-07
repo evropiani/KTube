@@ -21,6 +21,17 @@ final class LiveTests: XCTestCase {
         XCTAssertTrue(session.clientVersion.hasPrefix("2."))
     }
 
+    func testPlayerOthers() async throws {
+        for id in ["aqz-KE-bpKQ", "jNQXAC9IVRw", "9bZkp7q19f0"] {
+            do {
+                let info = try await api.player(id)
+                print("player", id, info.client.name, info.status, info.hlsURL != nil, info.formats.count)
+            } catch {
+                print("player", id, "failed:", error.localizedDescription)
+            }
+        }
+    }
+
     func testPlayer() async throws {
         let info = try await api.player("dQw4w9WgXcQ")
         print("player", info.client.name, info.hlsURL != nil, info.formats.count, info.captions.count, info.storyboard?.width ?? 0, info.duration)

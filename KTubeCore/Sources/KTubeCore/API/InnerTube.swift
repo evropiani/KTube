@@ -28,6 +28,8 @@ public actor InnerTube {
     private let urlSession: URLSession
     private var sessionObserver: (@Sendable (WebSession) -> Void)?
     private var bootstrapped = false
+    /** The visitor id playback uses: never the signed-in browser's, so watching isn't tied to it. */
+    private var playbackVisitor: String?
 
     public init(session: WebSession = WebSession(), urlSession: URLSession? = nil) {
         self.session = session
@@ -50,6 +52,29 @@ public actor InnerTube {
     public func setSession(_ newSession: WebSession) {
         session = newSession
         bootstrapped = false
+        playbackVisitor = nil
+    }
+
+    /**
+     * A visitor id of its own for the players' requests. Signed out it's the
+     * one the page gave; signed in, a fresh one from youtube.com opened
+     * without cookies, like a private window, so the account's browser and
+     * what's played stay apart.
+     */
+    private func anonymousVisitor() async -> String? {
+        if !session.isSignedIn {
+            await bootstrap()
+            return session.visitorData
+        }
+        if let playbackVisitor { return playbackVisitor }
+        var request = URLRequest(url: URL(string: "https://www.youtube.com/?hl=\(session.hl)&gl=\(session.gl)")!)
+        request.setValue(ClientProfile.safariUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        request.setValue("\(session.hl)-\(session.gl),\(session.hl);q=0.9", forHTTPHeaderField: "Accept-Language")
+        guard let (data, _) = try? await urlSession.data(for: request),
+              let html = String(data: data, encoding: .utf8) else { return nil }
+        playbackVisitor = YtConfig(html: html).visitorData
+        return playbackVisitor
     }
 
     public func updateRegion(hl: String? = nil, gl: String? = nil) {
@@ -90,7 +115,7 @@ public actor InnerTube {
 
     // ------------------------------------------------------------ requests --
 
-    private func context(for client: ClientProfile) -> [String: Any] {
+    private func context(for client: ClientProfile, visitor: String?) -> [String: Any] {
         var c: [String: Any] = [
             "clientName": client.name,
             "clientVersion": client.version,
@@ -102,8 +127,9 @@ public actor InnerTube {
         if client.name == "WEB" {
             c["userAgent"] = client.userAgent + ",gzip(gfe)"
             c["originalUrl"] = "https://www.youtube.com/"
-            if let v = session.visitorData { c["visitorData"] = v }
         }
+        // Every client of YouTube's has a visitor id; a request without one looks like a bot.
+        if let visitor { c["visitorData"] = visitor }
         var user: [String: Any] = ["lockedSafetyMode": false]
         if client.name == "WEB", let delegated = session.delegatedSessionId, session.isSignedIn {
             user["onBehalfOfUser"] = delegated
@@ -119,9 +145,15 @@ public actor InnerTube {
     public func post(_ endpoint: String, _ body: [String: Any], client: ClientProfile? = nil, signedIn: Bool = true) async throws -> JSON {
         let client = client ?? .web(version: session.clientVersion)
         let isWeb = client.name == "WEB"
-        if isWeb { await bootstrap() }
+        let visitor: String?
+        if isWeb {
+            await bootstrap()
+            visitor = session.visitorData
+        } else {
+            visitor = await anonymousVisitor()
+        }
         var payload = body
-        payload["context"] = context(for: client)
+        payload["context"] = context(for: client, visitor: visitor)
         var request = URLRequest(url: URL(string: "https://\(client.host)/youtubei/v1/\(endpoint)?prettyPrint=false")!)
         request.httpMethod = "POST"
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
@@ -130,10 +162,10 @@ public actor InnerTube {
         request.setValue(String(client.id), forHTTPHeaderField: "X-YouTube-Client-Name")
         request.setValue(client.version, forHTTPHeaderField: "X-YouTube-Client-Version")
         request.setValue("\(session.hl)-\(session.gl),\(session.hl);q=0.9", forHTTPHeaderField: "Accept-Language")
+        if let visitor { request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
         if isWeb {
             request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
             request.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
-            if let v = session.visitorData { request.setValue(v, forHTTPHeaderField: "X-Goog-Visitor-Id") }
             if signedIn, session.isSignedIn {
                 if let cookie = session.cookieHeader { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
                 if let auth = session.authorization() { request.setValue(auth, forHTTPHeaderField: "Authorization") }
@@ -170,6 +202,8 @@ public actor InnerTube {
 
     /** The streams of a video: HLS from the iPhone app's player, or files from the fallbacks. */
     public func player(_ videoId: String) async throws -> StreamInfo {
+        // The first client's answer says best why a video won't play; the fallbacks often only say "unavailable".
+        var firstError: Error?
         var lastError: Error = InnerTubeError.empty
         for client in [ClientProfile.ios, .androidVR, .android] {
             do {
@@ -184,6 +218,7 @@ public actor InnerTube {
                 let info = PlayerParser.parse(json, client: client)
                 if info.isPlayable, info.hasStreams { return info }
                 lastError = InnerTubeError.unplayable(info.reason ?? "This video can't be played.")
+                if firstError == nil { firstError = lastError }
                 // Some answers are final whichever client asks.
                 if info.status == "LOGIN_REQUIRED" && (info.reason ?? "").lowercased().contains("private") { break }
                 if info.status == "ERROR" { break }
@@ -191,7 +226,9 @@ public actor InnerTube {
                 lastError = error
             }
         }
-        throw lastError
+        // A bot check is tied to the visitor id: the next try gets a fresh one.
+        if (firstError ?? lastError).localizedDescription.lowercased().contains("bot") { playbackVisitor = nil }
+        throw firstError ?? lastError
     }
 
     // ------------------------------------------------------------ watch --

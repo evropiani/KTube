@@ -185,7 +185,7 @@ struct WatchOverlay: View {
     }
 
     private func miniGesture(travel: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 6)
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { value in
                 miniDrag = value.translation.height
             }
@@ -523,8 +523,9 @@ struct GestureSurface: UIViewRepresentable {
         }
 
         @objc func pan(_ recognizer: UIPanGestureRecognizer) {
-            let dy = recognizer.translation(in: recognizer.view).y
-            let vy = recognizer.velocity(in: recognizer.view).y
+            // Measured on the screen: the video itself moves under the finger.
+            let dy = recognizer.translation(in: nil).y
+            let vy = recognizer.velocity(in: nil).y
             parent.onPan(recognizer.state, dy, vy)
         }
 
