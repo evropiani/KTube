@@ -35,6 +35,12 @@ jobs:
         run: swift test --package-path KTubeCore 2>&1 | tee tests.log | grep -E "error:|failed|passed|Executed" ; exit ${PIPESTATUS[0]}
         shell: bash
 
+      - name: YouTube from this runner (for information)
+        if: github.ref != 'refs/heads/main'
+        continue-on-error: true
+        run: KTUBE_LIVE=1 swift test --package-path KTubeCore --filter "LiveTests/testPlayer" 2>&1 | grep -E "^player|error|failed|Executed" || true
+        shell: bash
+
       - name: Build (simulator, debug)
         if: github.ref != 'refs/heads/main'
         run: |

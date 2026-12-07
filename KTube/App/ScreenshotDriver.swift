@@ -112,7 +112,8 @@ enum ScreenshotDriver {
     /** Asks YouTube for a few things directly, to show in the CI log. */
     private static func probe() async -> String {
         let api = AppModel.shared.api
-        var parts: [String] = []
+        let session = await api.session
+        var parts: [String] = ["visitor=\(session.visitorData != nil)"]
         do {
             let results = try await api.search("music")
             parts.append("search=\(results.items.count)")
