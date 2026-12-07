@@ -37,6 +37,7 @@ struct ShortsScreen: View {
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.5), radius: 4)
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Search")
             .padding(.trailing, 8)
@@ -78,6 +79,7 @@ struct ShortsViewer: View {
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.5), radius: 4)
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Close Shorts")
             .padding(.leading, 6)
@@ -486,6 +488,8 @@ private struct ShortOverlay: View {
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
                                 }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             SubscribeButton(channel: channel, accountState: details?.isSubscribed, compact: true)
@@ -498,6 +502,8 @@ private struct ShortOverlay: View {
                                 .foregroundStyle(.white)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -509,12 +515,16 @@ private struct ShortOverlay: View {
                             }
                             .font(KFont.labelMedium)
                             .foregroundStyle(.white)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ShortActions(video: video, details: details) { open(.menu) }
+                    // Taps anywhere in the column stay in it, never reaching the pause underneath.
+                    .background(Color.clear.contentShape(Rectangle()).onTapGesture {})
             }
             .padding(.horizontal, 14)
             .shadow(color: .black.opacity(0.35), radius: 3)
@@ -538,7 +548,7 @@ private struct ShortActions: View {
         let model = AppModel.shared
         let status = statusFor == video.id ? (likeStatus ?? .indifferent) : (details?.likeStatus ?? .indifferent)
         let downloading = model.downloads.activeDownload(video.id)
-        VStack(spacing: 18) {
+        VStack(spacing: 0) {
             ShortButton(icon: status == .like ? "hand.thumbsup.fill" : "hand.thumbsup", title: details?.likesText ?? "Like") {
                 rate(status == .like ? .indifferent : .like)
             }
@@ -614,7 +624,11 @@ private struct ShortButton: View {
                     .minimumScaleFactor(0.8)
             }
             .foregroundStyle(.white)
-            .frame(width: 56)
+            .frame(width: 64)
+            // The whole box takes the tap, the see-through parts and the space
+            // up to the next button included, so a near miss never pauses the Short.
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleStyle())
         .accessibilityLabel(title)
