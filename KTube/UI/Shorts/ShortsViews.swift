@@ -105,18 +105,16 @@ struct ShortsViewer: View {
 /** The Shorts, a screen each, paging vertically. */
 struct ShortsPager: View {
     let shorts: ShortsModel
-    /** The viewer covers the whole screen; the tab stops at the tab bar. */
+    /** The viewer covers the whole screen; the tab's Shorts run down behind the tab bar. */
     let fullScreen: Bool
     let openChannel: (String) -> Void
     @State private var position: String?
 
     var body: some View {
+        // Every page is exactly the scroll view, which covers the whole screen;
+        // the bars' room (status bar, tab bar, home indicator) is kept inside each page.
         GeometryReader { geo in
             let insets = geo.safeAreaInsets
-            let page = CGSize(
-                width: geo.size.width + insets.leading + insets.trailing,
-                height: geo.size.height + insets.top + (fullScreen ? insets.bottom : 0)
-            )
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(shorts.videos) { video in
@@ -125,16 +123,16 @@ struct ShortsPager: View {
                             shorts: shorts,
                             isCurrent: shorts.currentId == video.id,
                             topInset: insets.top,
-                            bottomInset: fullScreen ? insets.bottom : 0,
+                            bottomInset: insets.bottom,
                             openChannel: openChannel
                         )
-                        .frame(width: page.width, height: page.height)
+                        .containerRelativeFrame([.horizontal, .vertical])
                         .clipped()
                         .id(video.id)
                     }
                     if shorts.continuation != nil {
                         ProgressView().tint(.white)
-                            .frame(width: page.width, height: page.height)
+                            .containerRelativeFrame([.horizontal, .vertical])
                             .task { await shorts.loadMore() }
                     }
                 }
@@ -143,7 +141,7 @@ struct ShortsPager: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $position)
             .scrollIndicators(.hidden)
-            .ignoresSafeArea(edges: fullScreen ? .all : .top)
+            .ignoresSafeArea()
             .onAppear { position = shorts.currentId }
             .onChange(of: position) { _, id in
                 if let id { shorts.show(id) }
@@ -171,10 +169,14 @@ private struct ShortPage: View {
         let shown = shorts.video(id) ?? video
         let error = shorts.errors[id]
         ZStack {
+            // The picture: the first frame until the video runs. In an overlay, so
+            // its own size never stretches the page.
             Color.black
-            // The picture: the first frame until the video runs.
-            RemoteImage(url: video.thumbnail ?? ShortsParser.frame(id), pixelSize: 720)
-                .opacity(isCurrent && shorts.ready ? 0 : 1)
+                .overlay {
+                    RemoteImage(url: video.thumbnail ?? ShortsParser.frame(id), pixelSize: 720)
+                        .opacity(isCurrent && shorts.ready ? 0 : 1)
+                }
+                .clipped()
             if isCurrent {
                 ShortsLayerView(player: shorts.player, fill: shorts.upright)
                     .opacity(shorts.ready ? 1 : 0)
