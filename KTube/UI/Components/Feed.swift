@@ -430,8 +430,8 @@ struct ShortsShelf: View {
             .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 10) {
-                    ForEach(videos) { video in
-                        Button { AppModel.shared.play(video) } label: {
+                    ForEach(Array(videos.enumerated()), id: \.element.id) { index, video in
+                        Button { AppModel.shared.openShorts(videos, start: index) } label: {
                             ZStack(alignment: .bottomLeading) {
                                 c.glassStrong
                                 RemoteImage(url: Thumbnails.video(video.id, quality: "oar2"), pixelSize: 540)

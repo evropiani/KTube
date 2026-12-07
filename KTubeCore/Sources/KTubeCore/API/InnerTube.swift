@@ -5,6 +5,8 @@ import FoundationNetworking
 
 public enum InnerTubeError: Error, LocalizedError, Equatable {
     /** What's shown when YouTube asks whether the network is a bot. */
+    /** What's shown when YouTube keeps a video's streams to its own apps. */
+    public static let withheld = "YouTube didn't give KTube a stream of this video it can play. YouTube now asks apps for a proof-of-origin token, and KTube doesn't make one yet."
     public static let botCheck = "YouTube wants to make sure this network isn't a bot. Try again in a moment, or switch between Wi-Fi and mobile data."
 
     case http(Int)
@@ -60,24 +62,36 @@ public actor InnerTube {
 
     /**
      * A visitor id of its own for the players' requests. Signed out it's the
-     * one the page gave; signed in, a fresh one from youtube.com opened
-     * without cookies, like a private window, so the account's browser and
-     * what's played stay apart.
+     * one the page gave; signed in, a fresh one that never saw the account's
+     * cookies, like a private window, so the account and what's played stay apart.
      */
     private func anonymousVisitor() async -> String? {
         if !session.isSignedIn {
             await bootstrap()
-            return session.visitorData
+            if let visitor = session.visitorData { return visitor }
         }
         if let playbackVisitor { return playbackVisitor }
-        var request = URLRequest(url: URL(string: "https://www.youtube.com/?hl=\(session.hl)&gl=\(session.gl)")!)
-        request.setValue(ClientProfile.safariUserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
-        request.setValue("\(session.hl)-\(session.gl),\(session.hl);q=0.9", forHTTPHeaderField: "Accept-Language")
-        guard let (data, _) = try? await urlSession.data(for: request),
-              let html = String(data: data, encoding: .utf8) else { return nil }
-        playbackVisitor = YtConfig(html: html).visitorData
+        playbackVisitor = await fetchVisitorId(client: .ios)
         return playbackVisitor
+    }
+
+    /**
+     * A new visitor id from InnerTube itself, asked without cookies. In the
+     * EU youtube.com first shows Google's cookie consent page, which has no
+     * visitor id in it, so the page alone isn't enough.
+     */
+    private func fetchVisitorId(client: ClientProfile) async -> String? {
+        let context: [String: Any] = ["client": ["clientName": client.name, "clientVersion": client.version, "hl": session.hl, "gl": session.gl].merging(client.extra) { a, _ in a }]
+        var request = URLRequest(url: URL(string: "https://\(client.host)/youtubei/v1/visitor_id?prettyPrint=false")!)
+        request.httpMethod = "POST"
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["context": context])
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(String(client.id), forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(client.version, forHTTPHeaderField: "X-YouTube-Client-Version")
+        if client.name == "WEB" { request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin") }
+        guard let (data, _) = try? await urlSession.data(for: request), let json = try? JSON(data: data) else { return nil }
+        return json[path: "responseContext", "visitorData"].string
     }
 
     public func updateRegion(hl: String? = nil, gl: String? = nil) {
@@ -106,7 +120,12 @@ public actor InnerTube {
         absorbCookies(response)
         let config = YtConfig(html: html)
         if let v = config.clientVersion { session.clientVersion = v }
-        if let v = config.visitorData { session.visitorData = v }
+        if let v = config.visitorData {
+            session.visitorData = v
+        } else if session.visitorData == nil {
+            // Google's consent page instead of youtube.com (the EU, without cookies).
+            session.visitorData = await fetchVisitorId(client: .web(version: session.clientVersion))
+        }
         if session.isSignedIn {
             session.userSessionId = config.userSessionId ?? session.userSessionId
             session.delegatedSessionId = config.delegatedSessionId
@@ -219,7 +238,14 @@ public actor InnerTube {
                 if client.name == "ANDROID" { body["params"] = "CgIIAQ==" }
                 let json = try await post("player", body, client: client, signedIn: false)
                 let info = PlayerParser.parse(json, client: client)
-                if info.isPlayable, info.hasStreams { return info }
+                if info.isPlayable, info.hasStreams {
+                    if info.hlsURL != nil || info.isLive { return info }
+                    // Without HLS there are only the files, and YouTube may refuse them to KTube.
+                    if await streamsAnswer(info) { return info }
+                    lastError = InnerTubeError.unplayable(InnerTubeError.withheld)
+                    if firstError == nil { firstError = lastError }
+                    continue
+                }
                 lastError = InnerTubeError.unplayable(info.reason ?? "This video can't be played.")
                 if firstError == nil { firstError = lastError }
                 // Some answers are final whichever client asks.
@@ -238,6 +264,22 @@ public actor InnerTube {
             throw InnerTubeError.unplayable(InnerTubeError.botCheck)
         }
         throw error
+    }
+
+    /**
+     * Whether YouTube hands over the first byte of a stream's files. It
+     * answers 403 when it wants a proof-of-origin token that only its own
+     * apps and browsers make. A network error counts as yes: that's not a refusal.
+     */
+    private func streamsAnswer(_ info: StreamInfo) async -> Bool {
+        let sample = info.formats.filter { $0.hasAudio && !$0.hasVideo }.min { $0.bitrate < $1.bitrate } ?? info.formats.first
+        guard let sample else { return false }
+        var request = URLRequest(url: sample.url)
+        request.setValue(info.client.streamUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        request.timeoutInterval = 10
+        guard let (_, response) = try? await urlSession.data(for: request), let http = response as? HTTPURLResponse else { return true }
+        return http.statusCode != 403
     }
 
     // ------------------------------------------------------------ watch --

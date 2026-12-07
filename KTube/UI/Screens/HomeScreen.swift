@@ -198,6 +198,8 @@ final class SubscriptionsModel {
 
 struct SubscriptionsScreen: View {
     @Environment(\.theme) private var theme
+    /** Opened from You (a page with a back button) rather than as a tab. */
+    var asPage = false
     @State private var subs = SubscriptionsModel()
 
     var body: some View {
@@ -212,13 +214,15 @@ struct SubscriptionsScreen: View {
                 : "Pull down to check again.",
             emptyIcon: "play.square.stack"
         ) {
-            BrandBar {
-                Button { model.open(.localSubscriptions) } label: {
-                    Text("Channels")
-                        .font(KFont.labelLarge)
-                        .foregroundStyle(theme.colors.accent)
+            if !asPage {
+                BrandBar {
+                    Button { model.open(.localSubscriptions) } label: {
+                        Text("Channels")
+                            .font(KFont.labelLarge)
+                            .foregroundStyle(theme.colors.accent)
+                    }
+                    AccountButton()
                 }
-                AccountButton()
             }
             if !channels.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -244,7 +248,16 @@ struct SubscriptionsScreen: View {
             }
         }
         .background(theme.colors.background)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle("Subscriptions")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(asPage ? .visible : .hidden, for: .navigationBar)
+        .toolbar {
+            if asPage {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Channels") { model.open(.localSubscriptions) }
+                }
+            }
+        }
         .task(id: signedIn) { await subs.configure(signedIn: signedIn) }
         .onChange(of: model.library.subscriptions.count) { _, _ in
             guard !signedIn else { return }

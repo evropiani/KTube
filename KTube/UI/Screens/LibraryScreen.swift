@@ -18,6 +18,8 @@ struct LibraryScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
 
+                SubscriptionsShelf()
+
                 SectionHeader(title: "History", action: library.history.isEmpty ? nil : { model.open(.history) })
                 if library.history.isEmpty {
                     Text("Videos you watch show up here. Your history stays on this phone.")
@@ -36,6 +38,7 @@ struct LibraryScreen: View {
                 }
 
                 VStack(spacing: 0) {
+                    LibraryLink(icon: "play.square.stack", title: "Subscriptions", detail: nil) { model.open(.subscriptions) }
                     LibraryLink(icon: "clock", title: "Watch Later", detail: library.watchLater.isEmpty ? nil : "\(library.watchLater.count)") { model.open(.watchLater) }
                     LibraryLink(icon: "arrow.down.circle", title: "Downloads", detail: model.downloads.records.isEmpty ? nil : "\(model.downloads.records.count)") { model.ui.select(.downloads) }
                     LibraryLink(icon: "person.2", title: "Channels", detail: nil) { model.open(.localSubscriptions) }
@@ -68,6 +71,50 @@ struct LibraryScreen: View {
     private func uniquePlaylists(_ list: [PlaylistItem]) -> [PlaylistItem] {
         var seen = Set<String>()
         return list.filter { seen.insert($0.id).inserted }
+    }
+}
+
+/** The channels subscribed to, in a row, and the way to their new videos. */
+private struct SubscriptionsShelf: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let c = theme.colors
+        let model = AppModel.shared
+        let signedIn = model.account.isSignedIn
+        let channels = signedIn ? model.account.subscribedChannels : model.library.subscriptions
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title: "Subscriptions", action: { model.open(.subscriptions) })
+            if channels.isEmpty {
+                Text(signedIn ? "Channels you subscribe to on YouTube show up here." : "Subscribe to channels and they show up here, with their new videos one tap away.")
+                    .font(KFont.bodyMedium)
+                    .foregroundStyle(c.ink3)
+                    .padding(.horizontal, 16)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 14) {
+                        ForEach(channels.prefix(40)) { channel in
+                            Button { model.open(.channel(channel.id)) } label: {
+                                VStack(spacing: 5) {
+                                    Avatar(url: channel.avatar, name: channel.title, size: 56)
+                                    Text(channel.title)
+                                        .font(KFont.labelSmall)
+                                        .foregroundStyle(c.ink2)
+                                        .lineLimit(1)
+                                        .frame(width: 64)
+                                }
+                            }
+                            .buttonStyle(PressScaleStyle())
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .frame(height: 86)
+            }
+        }
+        .task(id: signedIn) {
+            if signedIn, model.account.subscribedChannels.isEmpty { await model.account.loadSubscriptions() }
+        }
     }
 }
 

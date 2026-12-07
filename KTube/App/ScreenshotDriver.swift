@@ -33,8 +33,21 @@ enum ScreenshotDriver {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
             case "subscriptions":
-                model.ui.select(.subscriptions)
+                model.ui.select(.library)
+                model.ui.push(.subscriptions)
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
+            case "shorts":
+                model.ui.select(.shorts)
+                note = await waitForShorts(model.shorts)
+            case "shortsviewer":
+                // A Short opened from a feed: the viewer, over everything.
+                let page = try? await model.api.shorts()
+                if let videos = page?.videos, videos.count > 2 {
+                    model.openShorts(Array(videos.prefix(5)), start: 1)
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                try? await Task.sleep(nanoseconds: 9_000_000_000)
+                note = "viewer=\(model.ui.shortsViewer != nil)"
             case "library":
                 model.ui.select(.library)
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -107,6 +120,24 @@ enum ScreenshotDriver {
             "comments=\(player.details?.commentsToken != nil)",
             "sponsor=\(player.segments.count)",
             "error=\(player.error ?? "-")",
+        ].joined(separator: " ")
+    }
+
+    /** Waits for the Shorts tab to play its first Short (or fail), and says how it went. */
+    private static func waitForShorts(_ shorts: ShortsModel) async -> String {
+        for _ in 0..<80 {
+            if let id = shorts.currentId, shorts.ready || shorts.errors[id] != nil { break }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let id = shorts.currentId ?? "-"
+        return [
+            "shorts=\(shorts.videos.count)",
+            "current=\(id)",
+            "ready=\(shorts.ready)",
+            "time=\(Int(shorts.time))",
+            "details=\(shorts.details[id] != nil)",
+            "error=\(shorts.errors[id] ?? shorts.feedError ?? "-")",
         ].joined(separator: " ")
     }
 

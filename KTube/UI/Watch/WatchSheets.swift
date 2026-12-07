@@ -73,6 +73,8 @@ struct SheetHeader: View {
 
 struct CommentsSheet: View {
     @Environment(\.theme) private var theme
+    /** The comments to show; nil for the video in the player. */
+    var token: String? = nil
     @State private var comments: [Comment] = []
     @State private var continuation: String?
     @State private var count: String?
@@ -134,7 +136,7 @@ struct CommentsSheet: View {
             }
         }
         .background(c.background)
-        .task { await load(AppModel.shared.player.details?.commentsToken) }
+        .task { await load(token ?? AppModel.shared.player.details?.commentsToken) }
     }
 
     private func load(_ token: String?) async {
@@ -189,7 +191,13 @@ private struct CommentView: View {
         let c = theme.colors
         HStack(alignment: .top, spacing: 10) {
             Avatar(url: comment.authorAvatar, name: comment.author, size: isReply ? 24 : 32)
-                .onTapGesture { AppModel.shared.openChannel(comment.authorChannelId); AppModel.shared.ui.commentsOpen = false }
+                .onTapGesture {
+                    let ui = AppModel.shared.ui
+                    ui.commentsOpen = false
+                    ui.shortsComments = nil
+                    ui.shortsViewer = nil
+                    AppModel.shared.openChannel(comment.authorChannelId)
+                }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     if comment.isPinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(c.ink3) }
@@ -272,6 +280,8 @@ struct LinkedText: View {
             .tint(Color(argb: 0x3EA6FF))
             .environment(\.openURL, OpenURLAction { url in
                 if url.scheme == "ktube-seek", let seconds = Double(url.host ?? "") {
+                    // A time in a Short's comments means that Short: nothing to seek in the main player.
+                    guard AppModel.shared.ui.shortsComments == nil else { return .handled }
                     AppModel.shared.player.seek(to: seconds)
                     AppModel.shared.ui.descriptionOpen = false
                     AppModel.shared.ui.commentsOpen = false
@@ -281,6 +291,7 @@ struct LinkedText: View {
                    AppModel.shared.handle(link: url.absoluteString) {
                     AppModel.shared.ui.descriptionOpen = false
                     AppModel.shared.ui.commentsOpen = false
+                    AppModel.shared.ui.shortsComments = nil
                     return .handled
                 }
                 return .systemAction

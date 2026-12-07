@@ -7,7 +7,10 @@ struct RootView: View {
 
     var body: some View {
         let settings = AppModel.shared.settings.settings
+        // Shorts are on black, so everything around them goes dark too, as in YouTube.
+        let onShorts = AppModel.shared.ui.onShorts
         let dark: Bool = {
+            if onShorts { return true }
             switch settings.theme {
             case .dark: return true
             case .light: return false
@@ -17,7 +20,7 @@ struct RootView: View {
         let theme = KTheme(colors: .make(dark: dark, night: settings.nightMode), radii: .soft, settings: settings)
         MainUI()
             .environment(\.theme, theme)
-            .preferredColorScheme(settings.theme == .system ? nil : (dark ? .dark : .light))
+            .preferredColorScheme(onShorts ? .dark : (settings.theme == .system ? nil : (dark ? .dark : .light)))
             .tint(theme.colors.accent)
     }
 }
@@ -52,15 +55,26 @@ struct MainUI: View {
             .background(theme.colors.background.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !keyboardOpen || ui.tab == .search {
-                    BottomChrome(typing: keyboardOpen, miniShown: player.presentation != .hidden && !keyboardOpen)
+                    BottomChrome(typing: keyboardOpen, miniShown: player.presentation != .hidden && !keyboardOpen && !ui.onShorts)
                 }
             }
             .accessibilityHidden(player.presentation == .expanded)
 
+            // On Shorts the mini player steps aside (paused) until you leave them.
+            let miniHidden = ui.onShorts && player.presentation == .mini
             WatchOverlay(miniFrame: keyboardOpen ? nil : miniFrame)
+                .opacity(miniHidden ? 0 : 1)
+                .allowsHitTesting(!miniHidden)
                 .zIndex(2)
                 .animation(theme.reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: player.presentation)
                 .animation(theme.reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.9), value: player.fullscreen)
+
+            if let launch = ui.shortsViewer {
+                ShortsViewer(launch: launch)
+                    .id(launch.id)
+                    .transition(.move(edge: .bottom))
+                    .zIndex(3)
+            }
 
             if let message = model.messages.current, !(player.fullscreen && message.kind == .info) {
                 ToastView(message: message)
@@ -74,6 +88,7 @@ struct MainUI: View {
         .statusBarHidden(player.fullscreen)
         .persistentSystemOverlays(player.fullscreen ? .hidden : .automatic)
         .animation(theme.ease, value: model.messages.current)
+        .animation(theme.reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.9), value: ui.shortsViewer)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardOpen = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardOpen = false }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -82,6 +97,11 @@ struct MainUI: View {
         .sheet(isPresented: Binding(get: { ui.showLogin }, set: { ui.showLogin = $0 })) {
             LoginView()
                 .environment(\.theme, theme)
+        }
+        .sheet(item: Binding(get: { ui.shortsComments }, set: { ui.shortsComments = $0 })) { target in
+            CommentsSheet(token: target.token)
+                .environment(\.theme, theme)
+                .presentationDetents([.fraction(0.62), .large])
         }
         .sheet(item: Binding(get: { ui.shareItem }, set: { ui.shareItem = $0 })) { item in
             ShareSheet(items: item.items)
@@ -161,7 +181,7 @@ private struct TabRoot: View {
     var body: some View {
         switch tab {
         case .home: HomeScreen()
-        case .subscriptions: SubscriptionsScreen()
+        case .shorts: ShortsScreen()
         case .library: LibraryScreen()
         case .downloads: DownloadsScreen()
         case .search: SearchScreen()
@@ -182,6 +202,7 @@ struct RouteView: View {
         case .accountPlaylists: AccountPlaylistsScreen()
         case .accountHistory: AccountHistoryScreen()
         case .localSubscriptions: LocalSubscriptionsScreen()
+        case .subscriptions: SubscriptionsScreen(asPage: true)
         case .settings: SettingsScreen()
         case .settingsPage(let page): SettingsPageView(page: page)
         }

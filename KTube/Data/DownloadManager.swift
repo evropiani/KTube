@@ -46,7 +46,7 @@ enum DownloadError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noFormat: return "There's no file of this video KTube can save."
-        case .http(let code): return "The download was refused (\(code))."
+        case .http(let code): return code == 403 ? InnerTubeError.withheld : "The download was refused (\(code))."
         case .merge(let why): return "The video and sound couldn't be put together: \(why)"
         }
     }

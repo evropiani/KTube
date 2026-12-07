@@ -32,6 +32,19 @@ final class LiveTests: XCTestCase {
         }
     }
 
+    func testShorts() async throws {
+        let page = try await api.shorts()
+        print("shorts", page.videos.count, page.videos.prefix(3).map(\.id), page.continuation != nil)
+        XCTAssertGreaterThan(page.videos.count, 3)
+        XCTAssertTrue(page.videos.allSatisfy(\.isShort))
+        let token = try XCTUnwrap(page.continuation)
+        let more = try await api.shortsContinuation(token)
+        print("shorts more", more.videos.count)
+        XCTAssertFalse(more.videos.isEmpty)
+        let seeded = try await api.shorts(seed: page.videos[1].id)
+        XCTAssertEqual(seeded.videos.first?.id, page.videos[1].id)
+    }
+
     func testPlayer() async throws {
         let info = try await api.player("dQw4w9WgXcQ")
         print("player", info.client.name, info.hlsURL != nil, info.formats.count, info.captions.count, info.storyboard?.width ?? 0, info.duration)

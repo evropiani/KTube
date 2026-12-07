@@ -4,14 +4,14 @@ import Observation
 import SwiftUI
 
 enum MainTab: String, CaseIterable, Hashable {
-    case home, subscriptions, library, downloads, search
+    case home, shorts, library, downloads, search
 
-    static let bar: [MainTab] = [.home, .subscriptions, .library, .downloads]
+    static let bar: [MainTab] = [.home, .shorts, .library, .downloads]
 
     var label: String {
         switch self {
         case .home: return "Home"
-        case .subscriptions: return "Subscriptions"
+        case .shorts: return "Shorts"
         case .library: return "You"
         case .downloads: return "Downloads"
         case .search: return "Search"
@@ -21,7 +21,7 @@ enum MainTab: String, CaseIterable, Hashable {
     var icon: String {
         switch self {
         case .home: return "house.fill"
-        case .subscriptions: return "play.square.stack.fill"
+        case .shorts: return "play.rectangle.on.rectangle.fill"
         case .library: return "person.crop.circle.fill"
         case .downloads: return "arrow.down.circle.fill"
         case .search: return "magnifyingglass"
@@ -38,6 +38,7 @@ enum Route: Hashable {
     case accountPlaylists
     case accountHistory
     case localSubscriptions
+    case subscriptions
     case settings
     case settingsPage(SettingsPage)
 }
@@ -62,6 +63,12 @@ final class UIState {
     var clipOpen = false
     var playerSettingsOpen = false
     var shareItem: ShareItem?
+    /** The Shorts player opened from a feed, over everything. */
+    var shortsViewer: ShortsLaunch?
+    var shortsComments: CommentsTarget?
+
+    /** Shorts fill the screen: the Shorts tab's own page, or the viewer. */
+    var onShorts: Bool { (tab == .shorts && path(for: .shorts).isEmpty) || shortsViewer != nil }
 
     func path(for tab: MainTab) -> [Route] { paths[tab] ?? [] }
     func setPath(_ path: [Route], for tab: MainTab) { paths[tab] = path }
@@ -105,6 +112,8 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var downloads = DownloadManager(model: self)
     @ObservationIgnored private(set) lazy var player = PlayerModel(model: self)
     @ObservationIgnored private(set) lazy var clips = ClipExporter(model: self)
+    /** The Shorts tab's feed and player. */
+    @ObservationIgnored private(set) lazy var shorts = ShortsModel()
 
     /** True on mobile data or a hotspot, where streams are kept smaller. */
     private(set) var metered = false
@@ -142,7 +151,20 @@ final class AppModel {
     }
 
     func play(_ video: VideoItem, playlistId: String? = nil, startAt: Double? = nil) {
+        // A Short opens in the Shorts player, as in YouTube.
+        if video.isShort, playlistId == nil {
+            openShorts([video], start: 0)
+            return
+        }
         player.play(video, playlistId: playlistId, startAt: startAt)
+    }
+
+    /** Opens the Shorts player at [start] in [videos], going on with YouTube's Shorts after them. */
+    func openShorts(_ videos: [VideoItem], start: Int) {
+        guard !videos.isEmpty else { return }
+        if player.presentation == .expanded { player.minimize() }
+        player.pause()
+        ui.shortsViewer = ShortsLaunch(videos: videos, start: min(max(0, start), videos.count - 1))
     }
 
     func playPlaylist(_ playlist: PlaylistItem, shuffle: Bool = false) {
@@ -168,7 +190,11 @@ final class AppModel {
         guard let target = Links.parse(link) else { return false }
         switch target {
         case .video(let id, let start, let list):
-            play(VideoItem(id: id, title: ""), playlistId: list, startAt: start.map(Double.init))
+            if link.contains("/shorts/") {
+                openShorts([VideoItem(id: id, title: "", thumbnail: ShortsParser.frame(id), isShort: true)], start: 0)
+            } else {
+                play(VideoItem(id: id, title: ""), playlistId: list, startAt: start.map(Double.init))
+            }
         case .playlist(let id):
             open(.playlist(id))
         case .channel(let id):
