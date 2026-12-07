@@ -33,9 +33,18 @@ struct MiniFrameKey: PreferenceKey {
     }
 }
 
+/** Where the bottom chrome begins: the Shorts tab keeps its captions above it. */
+struct BarTopKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct MainUI: View {
     @Environment(\.theme) private var theme
     @State private var miniFrame: CGRect?
+    @State private var barTop: CGFloat?
     @State private var keyboardOpen = false
 
     var body: some View {
@@ -85,6 +94,8 @@ struct MainUI: View {
             }
         }
         .onPreferenceChange(MiniFrameKey.self) { frame in miniFrame = frame }
+        .onPreferenceChange(BarTopKey.self) { top in barTop = top }
+        .onChange(of: barTop, initial: true) { _, top in ui.barTop = top }
         .statusBarHidden(player.fullscreen)
         .persistentSystemOverlays(player.fullscreen ? .hidden : .automatic)
         .animation(theme.ease, value: model.messages.current)
@@ -156,6 +167,11 @@ private struct BottomChrome: View {
         }
         .padding(.horizontal, 14)
         .padding(.bottom, typing ? 8 : 2)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: BarTopKey.self, value: proxy.frame(in: .global).minY)
+            }
+        }
         .animation(theme.spring, value: searching)
         .animation(theme.spring, value: typing)
         .animation(theme.spring, value: miniShown)

@@ -20,7 +20,7 @@ struct ShortsScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if !shorts.videos.isEmpty {
-                ShortsPager(shorts: shorts, fullScreen: false) { channelId in
+                ShortsPager(shorts: shorts, barTop: ui.barTop) { channelId in
                     ui.push(.channel(channelId))
                 }
             } else if let error = shorts.feedError {
@@ -68,7 +68,7 @@ struct ShortsViewer: View {
         let active = scenePhase == .active && model.player.presentation != .expanded
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
-            ShortsPager(shorts: shorts, fullScreen: true) { channelId in
+            ShortsPager(shorts: shorts, barTop: nil) { channelId in
                 close()
                 model.open(.channel(channelId))
             }
@@ -109,15 +109,28 @@ struct ShortsViewer: View {
  */
 struct ShortsPager: View {
     let shorts: ShortsModel
-    /** The viewer covers the whole screen; the tab's Shorts run down behind the tab bar. */
-    let fullScreen: Bool
+    /**
+     * In the tab, where the tab bar begins (in the screen's coordinates): the
+     * video runs on behind it, the captions and buttons stay above it. The
+     * viewer covers the bar and passes nil.
+     */
+    let barTop: CGFloat?
     let openChannel: (String) -> Void
 
     var body: some View {
         GeometryReader { geo in
-            ShortsPagerRepresentable(shorts: shorts, insets: geo.safeAreaInsets, openChannel: openChannel)
+            ShortsPagerRepresentable(shorts: shorts, insets: insets(geo), openChannel: openChannel)
                 .ignoresSafeArea()
         }
+    }
+
+    private func insets(_ geo: GeometryProxy) -> EdgeInsets {
+        var insets = geo.safeAreaInsets
+        if let barTop {
+            let screenBottom = geo.frame(in: .global).maxY + geo.safeAreaInsets.bottom
+            insets.bottom = max(insets.bottom, (screenBottom - barTop).rounded())
+        }
+        return insets
     }
 }
 

@@ -66,6 +66,8 @@ final class UIState {
     /** The Shorts player opened from a feed, over everything. */
     var shortsViewer: ShortsLaunch?
     var shortsComments: CommentsTarget?
+    /** Where the tab bar (and what rides above it) begins, from the top of the screen. */
+    var barTop: CGFloat?
 
     /** Shorts fill the screen: the Shorts tab's own page, or the viewer. */
     var onShorts: Bool { (tab == .shorts && path(for: .shorts).isEmpty) || shortsViewer != nil }
