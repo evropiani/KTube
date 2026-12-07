@@ -61,6 +61,18 @@ struct MainUI: View {
                         .accessibilityHidden(!shown)
                 }
             }
+            // Pages end where the bar (or the mini player over it) begins: nothing
+            // scrolls on behind them. Shorts keep their video under the bar.
+            .mask {
+                GeometryReader { geo in
+                    let cut = ui.onShorts ? 0 : barTop.map { max(0, geo.frame(in: .global).maxY - $0) } ?? 0
+                    VStack(spacing: 0) {
+                        Color.black
+                        Color.clear.frame(height: cut)
+                    }
+                }
+                .ignoresSafeArea()
+            }
             .background(theme.colors.background.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !keyboardOpen || ui.tab == .search {
@@ -193,6 +205,8 @@ private struct BottomChrome: View {
                 Color.clear.preference(key: BarTopKey.self, value: proxy.frame(in: .global).minY)
             }
         }
+        // The gaps between the pills belong to the bar too, not to the hidden page under it.
+        .contentShape(Rectangle())
         .animation(theme.spring, value: searching)
         .animation(theme.spring, value: typing)
         .animation(theme.spring, value: miniShown)

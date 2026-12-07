@@ -299,7 +299,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.5.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.ktube.ios;
 				PRODUCT_NAME = KTube;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -331,7 +331,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.5.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.ktube.ios;
 				PRODUCT_NAME = KTube;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -356,7 +356,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.5.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.ktube.ios.share;
 				PRODUCT_NAME = KTubeShare;
 				SKIP_INSTALL = YES;
@@ -382,7 +382,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.5.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.ktube.ios.share;
 				PRODUCT_NAME = KTubeShare;
 				SKIP_INSTALL = YES;
