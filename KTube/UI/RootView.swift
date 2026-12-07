@@ -33,6 +33,26 @@ struct MiniFrameKey: PreferenceKey {
     }
 }
 
+/** How tall the bottom chrome is: every page keeps that much room at its end. */
+struct BarHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct BottomChromeHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /** The room the tab bar (and the mini player over it) takes at the bottom. */
+    var bottomChromeHeight: CGFloat {
+        get { self[BottomChromeHeightKey.self] }
+        set { self[BottomChromeHeightKey.self] = newValue }
+    }
+}
+
 /** Where the bottom chrome begins: the Shorts tab keeps its captions above it. */
 struct BarTopKey: PreferenceKey {
     static let defaultValue: CGFloat? = nil
@@ -45,6 +65,7 @@ struct MainUI: View {
     @Environment(\.theme) private var theme
     @State private var miniFrame: CGRect?
     @State private var barTop: CGFloat?
+    @State private var barHeight: CGFloat = 0
     @State private var keyboardOpen = false
 
     var body: some View {
@@ -79,8 +100,12 @@ struct MainUI: View {
                 }
             }
             .modifier(NoScrollEdgeFade())
+            // Each page keeps room for the bar at its own end (see PageChrome): a
+            // safe area inset out here didn't reach the lists of pushed pages, so
+            // their last rows stayed under the bar.
+            .environment(\.bottomChromeHeight, barHeight)
             .background(theme.colors.background.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .overlay(alignment: .bottom) {
                 if !keyboardOpen || ui.tab == .search {
                     BottomChrome(typing: keyboardOpen, miniShown: player.presentation != .hidden && !keyboardOpen && !ui.onShorts)
                 }
@@ -113,6 +138,7 @@ struct MainUI: View {
         }
         .onPreferenceChange(MiniFrameKey.self) { frame in miniFrame = frame }
         .onPreferenceChange(BarTopKey.self) { top in barTop = top }
+        .onPreferenceChange(BarHeightKey.self) { height in barHeight = height }
         .onChange(of: barTop, initial: true) { _, top in ui.barTop = top }
         .statusBarHidden(player.fullscreen)
         .persistentSystemOverlays(player.fullscreen ? .hidden : .automatic)
@@ -208,7 +234,9 @@ private struct BottomChrome: View {
         .padding(.bottom, typing ? 8 : 2)
         .background {
             GeometryReader { proxy in
-                Color.clear.preference(key: BarTopKey.self, value: proxy.frame(in: .global).minY)
+                Color.clear
+                    .preference(key: BarTopKey.self, value: proxy.frame(in: .global).minY)
+                    .preference(key: BarHeightKey.self, value: proxy.size.height.rounded(.up))
             }
         }
         // The gaps between the pills belong to the bar too, not to the hidden page under it.
@@ -220,19 +248,24 @@ private struct BottomChrome: View {
 }
 
 /**
- * A page's title bar in the page's own colour, so the list ends below it
- * instead of scrolling on, blurred, behind the title and the back button.
+ * Every page: room at its end for the tab bar and the mini player, so the
+ * last row scrolls up above them, and a title bar in the page's own colour,
+ * so the list ends below it instead of scrolling on behind the title.
  */
-private struct SolidNavigationBar: ViewModifier {
+private struct PageChrome: ViewModifier {
     @Environment(\.theme) private var theme
+    @Environment(\.bottomChromeHeight) private var bottom
 
     func body(content: Content) -> some View {
+        let inset = content.safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: bottom).allowsHitTesting(false)
+        }
         if #available(iOS 18.0, *) {
-            content
+            inset
                 .toolbarBackground(theme.colors.background, for: .navigationBar)
                 .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         } else {
-            content
+            inset
                 .toolbarBackground(theme.colors.background, for: .navigationBar)
                 .toolbarBackground(.visible, for: .navigationBar)
         }
@@ -258,8 +291,8 @@ private struct TabStack: View {
         let ui = AppModel.shared.ui
         NavigationStack(path: Binding(get: { ui.path(for: tab) }, set: { ui.setPath($0, for: tab) })) {
             TabRoot(tab: tab)
-                .modifier(SolidNavigationBar())
-                .navigationDestination(for: Route.self) { RouteView(route: $0).modifier(SolidNavigationBar()) }
+                .modifier(PageChrome())
+                .navigationDestination(for: Route.self) { RouteView(route: $0).modifier(PageChrome()) }
         }
     }
 }
