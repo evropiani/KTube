@@ -57,6 +57,40 @@ final class HLSMasterTests: XCTestCase {
         XCTAssertEqual(HLSMaster.variants(HLSMaster.preferring(short, maxShortSide: 100, dropAbove: 100)).count, 6)
     }
 
+    /** A dubbed video: every language listed, none the default. */
+    let dubbed = """
+    #EXTM3U
+    #EXT-X-MEDIA:URI="https://example.com/a/de",TYPE=AUDIO,GROUP-ID="234",LANGUAGE="de",NAME="Deutsch - dubbed",YT-EXT-XTAGS="Cg8KBWFjb250EgZkdWJiZWQKCgoEbGFuZxICZGU",YT-EXT-AUDIO-CONTENT-ID="de.3",DEFAULT=NO,AUTOSELECT=YES
+    #EXT-X-MEDIA:URI="https://example.com/a/en",TYPE=AUDIO,GROUP-ID="234",LANGUAGE="en-US",NAME="American English - original",YT-EXT-XTAGS="ChEKBWFjb250EghvcmlnaW5hbAoNCgRsYW5nEgVlbi1VUw",YT-EXT-AUDIO-CONTENT-ID="en-US.4",DEFAULT=NO,AUTOSELECT=YES
+    #EXT-X-MEDIA:URI="https://example.com/a/es",TYPE=AUDIO,GROUP-ID="234",LANGUAGE="es",NAME="Español - dubbed",DEFAULT=NO,AUTOSELECT=YES
+    #EXT-X-STREAM-INF:BANDWIDTH=2875000,CODECS="avc1.4D401F,mp4a.40.2",RESOLUTION=1280x720,AUDIO="234"
+    https://example.com/v/720
+    """
+
+    func testAudioTracks() {
+        let tracks = HLSMaster.audioTracks(dubbed)
+        XCTAssertEqual(tracks.map(\.kind), ["dubbed", "original", "dubbed"])
+        XCTAssertEqual(tracks[1].language, "en-US")
+        XCTAssertTrue(tracks[1].isOriginal)
+    }
+
+    func testOriginalAudioIsTheDefault() {
+        let out = HLSMaster.preferring(dubbed, maxShortSide: 720)
+        let lines = out.split(separator: "\n").filter { $0.contains("TYPE=AUDIO") }
+        XCTAssertTrue(lines[1].contains("DEFAULT=YES") && lines[1].contains("AUTOSELECT=YES"))
+        XCTAssertTrue(lines[0].contains("DEFAULT=NO") && lines[0].contains("AUTOSELECT=NO"))
+        XCTAssertTrue(lines[2].contains("DEFAULT=NO") && lines[2].contains("AUTOSELECT=NO"))
+        // A language asked for: its dub.
+        let spanish = HLSMaster.preferring(dubbed, maxShortSide: 720, audio: .language("es-419")).split(separator: "\n").filter { $0.contains("TYPE=AUDIO") }
+        XCTAssertTrue(spanish[2].contains("DEFAULT=YES"))
+        XCTAssertTrue(spanish[1].contains("DEFAULT=NO"))
+        // A language that isn't there: the original.
+        let japanese = HLSMaster.preferring(dubbed, maxShortSide: 720, audio: .language("ja")).split(separator: "\n").filter { $0.contains("TYPE=AUDIO") }
+        XCTAssertTrue(japanese[1].contains("DEFAULT=YES"))
+        // One language only: untouched.
+        XCTAssertTrue(HLSMaster.preferring(short, maxShortSide: 720).contains(#"NAME="Default",DEFAULT=YES,AUTOSELECT=YES"#))
+    }
+
     func testLeavesOtherPlaylistsAlone() {
         let media = "#EXTM3U\n#EXT-X-TARGETDURATION:7\n#EXTINF:5.0,\nhttps://example.com/seg/1\n"
         XCTAssertEqual(HLSMaster.preferring(media, maxShortSide: 1080), media)

@@ -46,6 +46,9 @@ final class PlayerModel {
     /** Pressing and holding plays at twice the speed, as in YouTube. */
     private(set) var boosted = false
     private(set) var quality: VideoQuality = .auto
+    /** The audio languages of a dubbed video, and the one playing. */
+    private(set) var audioChoices: [AudioChoice] = []
+    private(set) var audioChoice: String?
     private(set) var captionTracks: [CaptionTrack] = []
     private(set) var captionTrack: CaptionTrack?
     private(set) var cue: CaptionCue?
@@ -123,6 +126,8 @@ final class PlayerModel {
         cue = nil
         captionTracks = []
         captionTrack = nil
+        audioChoices = []
+        audioChoice = nil
         loopRange = nil
         retried = false
         plainHLS = false
@@ -212,7 +217,7 @@ final class PlayerModel {
                 // data) instead of at YouTube's first-listed 240p.
                 let q = effectiveQuality
                 let start = q == .auto ? (model.metered ? 720 : 1080) : q.rawValue
-                asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, userAgent: agent)
+                asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, audio: model.settings.settings.audioPreference, userAgent: agent)
             }
             let item = AVPlayerItem(asset: asset)
             item.preferredForwardBufferDuration = 0
@@ -680,6 +685,7 @@ final class PlayerModel {
                 if status == .readyToPlay {
                     let seconds = item.duration.seconds
                     if seconds.isFinite, seconds > 0 { self.duration = seconds }
+                    Task { await self.loadAudioChoices(item) }
                 } else if status == .failed {
                     self.itemFailed(message)
                 }
@@ -692,6 +698,20 @@ final class PlayerModel {
                 self.videoAspect = size.width / size.height
             }
         })
+    }
+
+    private func loadAudioChoices(_ item: AVPlayerItem) async {
+        let result = await AudioTracks.load(item)
+        guard player.currentItem === item else { return }
+        audioChoices = result?.choices ?? []
+        audioChoice = result?.selected
+    }
+
+    /** Plays a dubbed video in another of its languages. */
+    func selectAudio(_ id: String) {
+        guard let item = player.currentItem else { return }
+        audioChoice = id
+        Task { await AudioTracks.select(id, in: item) }
     }
 
     private func itemFailed(_ message: String?) {

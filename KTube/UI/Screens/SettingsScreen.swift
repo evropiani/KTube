@@ -246,20 +246,31 @@ private struct PlaybackSettings: View {
         } footer: {
             Footnote(text: "On the video: tap for the controls, double-tap a side to skip back or forward, press and hold for 2× speed, swipe up for full screen, swipe down to shrink the player (or leave full screen), pinch in full screen to fill the screen. Drag the mini player up to open it, down to close it.")
         }
+        Section {
+            Picker("Audio language", selection: setting(\.audioLanguage)) {
+                Text("Original").tag("original")
+                ForEach(Languages.common, id: \.code) { Text($0.name).tag($0.code) }
+            }
+        } header: {
+            Text("Dubbed videos")
+        } footer: {
+            Footnote(text: "Some videos and Shorts come dubbed into other languages, some by YouTube's AI. They play in their original language unless you pick one here. The player's menu switches the language of a single video.")
+        }
         Section("Captions") {
             Toggle("Show captions when there are any", isOn: setting(\.captionsOn))
             Picker("Language", selection: setting(\.captionLanguage)) {
-                ForEach(Self.languages, id: \.code) { Text($0.name).tag($0.code) }
+                ForEach(Languages.common, id: \.code) { Text($0.name).tag($0.code) }
             }
+        }
+        Section {
+            Toggle("Go on to the next Short", isOn: setting(\.shortsAutoScroll))
+        } header: {
+            Text("Shorts")
+        } footer: {
+            Footnote(text: "When a Short ends, KTube scrolls to the next one instead of playing it again.")
         }
     }
 
-    private static let languages: [(code: String, name: String)] = [
-        ("en", "English"), ("de", "German"), ("fr", "French"), ("es", "Spanish"), ("it", "Italian"),
-        ("pt", "Portuguese"), ("nl", "Dutch"), ("tr", "Turkish"), ("bs", "Bosnian"), ("hr", "Croatian"),
-        ("sr", "Serbian"), ("pl", "Polish"), ("ru", "Russian"), ("uk", "Ukrainian"), ("ar", "Arabic"),
-        ("hi", "Hindi"), ("ja", "Japanese"), ("ko", "Korean"), ("zh-Hans", "Chinese"),
-    ]
 }
 
 // ---------------------------------------------------------- sponsorblock --

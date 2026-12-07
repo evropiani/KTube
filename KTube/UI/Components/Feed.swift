@@ -605,6 +605,7 @@ struct VideoMenuItems: View {
                 ? Label("Remove from Watch Later", systemImage: "clock.badge.xmark")
                 : Label("Save to Watch Later", systemImage: "clock")
         }
+        Button { model.ui.saveToPlaylist = video } label: { Label("Save to Playlist…", systemImage: "text.badge.plus") }
         if model.downloads.isDownloaded(video.id) {
             Button { model.ui.selectDownloads() } label: { Label("Downloaded", systemImage: "checkmark.circle") }
         } else {

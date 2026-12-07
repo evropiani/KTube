@@ -48,6 +48,23 @@ final class LiveTests: XCTestCase {
         XCTAssertTrue(after.first?.isH264 ?? false)
     }
 
+    func testReelItemAndSound() async throws {
+        let page = try await api.shorts()
+        var found = false
+        for video in page.videos.prefix(4) {
+            let info = try await api.reelItem(video.id)
+            print("reel", video.id, info.soundTitle ?? "-", info.soundToken != nil, info.reportParams != nil)
+            guard let token = info.soundToken else { continue }
+            let sound = try await api.soundShorts(token)
+            print("sound", sound.title ?? "-", "|", sound.subtitle ?? "-", sound.videos.count, sound.continuation != nil)
+            XCTAssertFalse(sound.videos.isEmpty)
+            XCTAssertTrue(sound.videos.allSatisfy(\.isShort))
+            found = true
+            break
+        }
+        XCTAssertTrue(found)
+    }
+
     func testShorts() async throws {
         let page = try await api.shorts()
         print("shorts", page.videos.count, page.videos.prefix(3).map(\.id), page.continuation != nil)

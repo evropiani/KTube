@@ -114,6 +114,16 @@ struct MainUI: View {
                 .environment(\.theme, theme)
                 .presentationDetents([.fraction(0.62), .large])
         }
+        .sheet(item: Binding(get: { ui.shortsSheet }, set: { ui.shortsSheet = $0 })) { sheet in
+            ShortsSheetView(sheet: sheet)
+                .environment(\.theme, theme)
+                .presentationDetents(sheet.kind == .menu ? Set<PresentationDetent>([.medium, .large]) : Set<PresentationDetent>([.large]))
+        }
+        .sheet(item: Binding(get: { ui.saveToPlaylist }, set: { ui.saveToPlaylist = $0 })) { video in
+            SaveToPlaylistSheet(video: video)
+                .environment(\.theme, theme)
+                .presentationDetents([.medium, .large])
+        }
         .sheet(item: Binding(get: { ui.shareItem }, set: { ui.shareItem = $0 })) { item in
             ShareSheet(items: item.items)
                 .presentationDetents([.medium, .large])

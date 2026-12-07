@@ -44,6 +44,11 @@ struct Settings: Codable, Equatable {
     var captionLanguage = "en"
     var doubleTapSeconds = 10
     var normalizeVolume = false
+    /** Dubbed videos: "original", or a language code whose dub plays instead. */
+    var audioLanguage = "original"
+    // Shorts
+    /** At the end of a Short, go on to the next one instead of playing it again. */
+    var shortsAutoScroll = false
     // SponsorBlock
     var sponsorBlock = true
     var sponsorCategories: [String] = ["sponsor", "selfpromo", "interaction"]
@@ -90,5 +95,26 @@ final class SettingsStore {
         var copy = settings
         change(&copy)
         settings = copy
+    }
+}
+
+extension Settings {
+    /** The audio a dubbed video starts with. */
+    var audioPreference: HLSMaster.AudioPreference {
+        audioLanguage == "original" ? .original : .language(audioLanguage)
+    }
+}
+
+/** The languages offered for captions, translations and dubs. */
+enum Languages {
+    static let common: [(code: String, name: String)] = [
+        ("en", "English"), ("de", "German"), ("fr", "French"), ("es", "Spanish"), ("it", "Italian"),
+        ("pt", "Portuguese"), ("nl", "Dutch"), ("tr", "Turkish"), ("bs", "Bosnian"), ("hr", "Croatian"),
+        ("sr", "Serbian"), ("pl", "Polish"), ("ru", "Russian"), ("uk", "Ukrainian"), ("ar", "Arabic"),
+        ("hi", "Hindi"), ("ja", "Japanese"), ("ko", "Korean"), ("zh-Hans", "Chinese"),
+    ]
+
+    static func name(_ code: String) -> String {
+        common.first { $0.code == code }?.name ?? Locale.current.localizedString(forLanguageCode: code) ?? code
     }
 }

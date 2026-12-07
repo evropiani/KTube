@@ -66,6 +66,10 @@ final class UIState {
     /** The Shorts player opened from a feed, over everything. */
     var shortsViewer: ShortsLaunch?
     var shortsComments: CommentsTarget?
+    /** A Short's menu, description, sound or report page. */
+    var shortsSheet: ShortsSheet?
+    /** The "Save to playlist" sheet, for a video or a Short. */
+    var saveToPlaylist: VideoItem?
     /** Where the tab bar (and what rides above it) begins, from the top of the screen. */
     var barTop: CGFloat?
 
@@ -116,6 +120,8 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var clips = ClipExporter(model: self)
     /** The Shorts tab's feed and player. */
     @ObservationIgnored private(set) lazy var shorts = ShortsModel()
+    /** The Shorts viewer's own feed while it's open. */
+    @ObservationIgnored weak var viewerShorts: ShortsModel?
 
     /** True on mobile data or a hotspot, where streams are kept smaller. */
     private(set) var metered = false

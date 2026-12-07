@@ -3,7 +3,8 @@ import Foundation
 
 /**
  * Hands AVPlayer YouTube's HLS master playlist with the version KTube wants
- * to start with at the top (see HLSMaster). Only the master playlist comes
+ * to start with at the top, and the audio language it wants as the default
+ * (see HLSMaster). Only the master playlist comes
  * through here, under a scheme of KTube's own; the versions' playlists and
  * the video itself are plain links to YouTube that AVPlayer fetches as usual.
  *
@@ -18,6 +19,7 @@ final class HLSRewriter: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sen
         let url: URL
         let maxShortSide: Int?
         let dropAbove: Int?
+        let audio: HLSMaster.AudioPreference
         let userAgent: String
     }
 
@@ -38,7 +40,7 @@ final class HLSRewriter: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sen
      * An asset that starts on the best H.264 version up to [maxShortSide]
      * (nil: 1080p), without the versions above [dropAbove] if given.
      */
-    func asset(for url: URL, maxShortSide: Int?, dropAbove: Int? = nil, userAgent: String) -> AVURLAsset {
+    func asset(for url: URL, maxShortSide: Int?, dropAbove: Int? = nil, audio: HLSMaster.AudioPreference = .original, userAgent: String) -> AVURLAsset {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false), components.scheme == "https" else {
             return Self.plainAsset(for: url, userAgent: userAgent)
         }
@@ -47,7 +49,7 @@ final class HLSRewriter: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sen
         lock.withLock {
             // Stream links are good for hours; only the latest few are worth keeping.
             if entries.count > 64 { entries.removeAll() }
-            entries[custom.absoluteString] = Entry(url: url, maxShortSide: maxShortSide, dropAbove: dropAbove, userAgent: userAgent)
+            entries[custom.absoluteString] = Entry(url: url, maxShortSide: maxShortSide, dropAbove: dropAbove, audio: audio, userAgent: userAgent)
         }
         let asset = AVURLAsset(url: custom, options: [AVURLAssetHTTPUserAgentKey: userAgent])
         asset.resourceLoader.setDelegate(self, queue: queue)
@@ -89,7 +91,7 @@ final class HLSRewriter: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sen
                 }
                 var body = data
                 if let text = String(data: data, encoding: .utf8), HLSMaster.isMaster(text) {
-                    body = Data(HLSMaster.preferring(text, maxShortSide: entry?.maxShortSide, dropAbove: entry?.dropAbove).utf8)
+                    body = Data(HLSMaster.preferring(text, maxShortSide: entry?.maxShortSide, dropAbove: entry?.dropAbove, audio: entry?.audio ?? .original).utf8)
                 }
                 if let info = loadingRequest.contentInformationRequest {
                     info.contentType = "public.m3u-playlist"

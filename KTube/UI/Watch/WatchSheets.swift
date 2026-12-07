@@ -281,7 +281,7 @@ struct LinkedText: View {
             .environment(\.openURL, OpenURLAction { url in
                 if url.scheme == "ktube-seek", let seconds = Double(url.host ?? "") {
                     // A time in a Short's comments means that Short: nothing to seek in the main player.
-                    guard AppModel.shared.ui.shortsComments == nil else { return .handled }
+                    guard AppModel.shared.ui.shortsComments == nil, AppModel.shared.ui.shortsSheet == nil else { return .handled }
                     AppModel.shared.player.seek(to: seconds)
                     AppModel.shared.ui.descriptionOpen = false
                     AppModel.shared.ui.commentsOpen = false
@@ -292,6 +292,7 @@ struct LinkedText: View {
                     AppModel.shared.ui.descriptionOpen = false
                     AppModel.shared.ui.commentsOpen = false
                     AppModel.shared.ui.shortsComments = nil
+                    AppModel.shared.ui.shortsSheet = nil
                     return .handled
                 }
                 return .systemAction
@@ -589,6 +590,15 @@ struct PlayerSettingsSheet: View {
                             }
                         }
                         .padding(.vertical, 4)
+                    }
+                }
+                if player.audioChoices.count > 1 {
+                    Section("Audio language") {
+                        ForEach(player.audioChoices) { audio in
+                            choice(audio.title, detail: audio.detail, selected: player.audioChoice == audio.id) {
+                                player.selectAudio(audio.id)
+                            }
+                        }
                     }
                 }
                 if !player.captionTracks.isEmpty {

@@ -40,14 +40,19 @@ enum ScreenshotDriver {
                 model.ui.select(.shorts)
                 note = await waitForShorts(model.shorts)
             case "shortsviewer":
-                // A Short opened from a feed: the viewer, over everything.
+                // A Short opened from a feed: the viewer, over everything. It starts on
+                // the test video, the one this runner is let play, so the Shorts
+                // player itself is tried; the feed's Shorts follow it.
                 let page = try? await model.api.shorts()
-                if let videos = page?.videos, videos.count > 2 {
-                    model.openShorts(Array(videos.prefix(5)), start: 1)
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                let first = VideoItem(id: testVideo.id, title: "", isShort: true)
+                model.openShorts([first] + (page?.videos.prefix(4) ?? []), start: 0)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if let viewer = model.viewerShorts {
+                    note = "viewer=true " + (await waitForShorts(viewer))
+                } else {
+                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    note = "viewer=\(model.ui.shortsViewer != nil)"
                 }
-                try? await Task.sleep(nanoseconds: 9_000_000_000)
-                note = "viewer=\(model.ui.shortsViewer != nil)"
             case "library":
                 model.ui.select(.library)
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -140,6 +145,7 @@ enum ScreenshotDriver {
             "ready=\(shorts.ready)",
             "time=\(Int(shorts.time))",
             "prepared=\(shorts.prepared.count)",
+            "audio=\(shorts.audioChoices.count)",
             "frames=\(shorts.frames.count)",
             "details=\(shorts.details[id] != nil)",
             "error=\(shorts.errors[id] ?? shorts.feedError ?? "-")",

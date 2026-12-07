@@ -74,3 +74,126 @@ public enum ShortsParser {
         return VideoItem(id: id, title: "", thumbnail: thumbnail, isShort: true)
     }
 }
+
+// ---------------------------------------------------------------- a Short --
+
+/**
+ * What youtube.com's Shorts player knows about one Short beyond its video
+ * and details: the sound it uses, and what its menu offers.
+ */
+public struct ReelInfo: Sendable, Equatable {
+    /** "Original Sound", or the song. */
+    public var soundTitle: String?
+    public var soundThumbnail: URL?
+    /** Opens the Shorts that use the same sound. */
+    public var soundToken: String?
+    /** The menu's "Not interested" (signed in). */
+    public var notInterestedToken: String?
+    /** The menu's "Don't recommend channel" (signed in). */
+    public var dontRecommendToken: String?
+    /** YouTube's report form for it. */
+    public var reportParams: String?
+
+    public init(soundTitle: String? = nil, soundThumbnail: URL? = nil, soundToken: String? = nil, notInterestedToken: String? = nil, dontRecommendToken: String? = nil, reportParams: String? = nil) {
+        self.soundTitle = soundTitle
+        self.soundThumbnail = soundThumbnail
+        self.soundToken = soundToken
+        self.notInterestedToken = notInterestedToken
+        self.dontRecommendToken = dontRecommendToken
+        self.reportParams = reportParams
+    }
+}
+
+/** The Shorts that use one sound. */
+public struct SoundPage: Sendable {
+    public var title: String?
+    /** Who it's by, and how many Shorts use it. */
+    public var subtitle: String?
+    public var thumbnail: URL?
+    public var videos: [VideoItem]
+    public var continuation: String?
+
+    public init(title: String? = nil, subtitle: String? = nil, thumbnail: URL? = nil, videos: [VideoItem] = [], continuation: String? = nil) {
+        self.title = title
+        self.subtitle = subtitle
+        self.thumbnail = thumbnail
+        self.videos = videos
+        self.continuation = continuation
+    }
+}
+
+extension InnerTube {
+    /** The sound and the menu of one Short, as youtube.com's Shorts player gets them. */
+    public func reelItem(_ videoId: String) async throws -> ReelInfo {
+        let json = try await post("reel/reel_item_watch", [
+            "playerRequest": ["videoId": videoId],
+            "params": Self.reelParams,
+            "disablePlayerResponse": true,
+        ])
+        return ReelParser.info(json)
+    }
+
+    /** The Shorts that use a sound: the first page from a ReelInfo's token, then its continuations. */
+    public func soundShorts(_ token: String) async throws -> SoundPage {
+        let json = try await post("browse", ["continuation": token])
+        return ReelParser.sound(json)
+    }
+}
+
+public enum ReelParser {
+    public static func info(_ json: JSON) -> ReelInfo {
+        var info = ReelInfo()
+        let overlay = json[path: "overlay", "reelPlayerOverlayRenderer"]
+        let pivot = overlay.find("pivotButtonViewModel")
+        if pivot.exists {
+            info.soundTitle = pivot[path: "soundAttributionTitle", "content"].string
+            info.soundThumbnail = Thumbnails.best(pivot[path: "thumbnail", "sources"])
+        }
+        for panel in json["engagementPanels"].array {
+            let section = panel["engagementPanelSectionListRenderer"]
+            guard section["targetId"].string == "engagement-panel-shorts-audio-pivot" else { continue }
+            info.soundToken = section["content"].find("continuationCommand")["token"].string
+        }
+        for item in overlay[path: "menu", "menuRenderer", "items"].array {
+            let model = item["listItemViewModel"]
+            let service = item["menuServiceItemRenderer"]
+            let title = (model[path: "title", "content"].string ?? service["text"].text ?? "").lowercased()
+            let command = model.exists ? model[path: "rendererContext", "commandContext", "onTap"] : service["serviceEndpoint"]
+            if let token = command.find("feedbackEndpoint")["feedbackToken"].string {
+                if title.contains("channel") {
+                    info.dontRecommendToken = token
+                } else {
+                    info.notInterestedToken = token
+                }
+            }
+            let panel = command.find("showEngagementPanelEndpoint")
+            if panel[path: "identifier", "tag"].string == "PAabuse_report" {
+                info.reportParams = panel[path: "globalConfiguration", "params"].string?.removingPercentEncoding
+            }
+        }
+        return info
+    }
+
+    public static func sound(_ json: JSON) -> SoundPage {
+        var page = SoundPage()
+        let header = json[path: "header", "pageHeaderRenderer", "content", "pageHeaderViewModel"]
+        page.title = header[path: "title", "dynamicTextViewModel", "text", "content"].string
+            ?? json[path: "header", "pageHeaderRenderer", "pageTitle"].string
+        page.thumbnail = Thumbnails.best(header.find("contentPreviewImageViewModel")[path: "image", "sources"])
+        let parts = header.find("contentMetadataViewModel")["metadataRows"].array.flatMap { $0["metadataParts"].array }
+        let texts = parts.compactMap { $0[path: "text", "content"].string ?? $0.find("avatarStackViewModel")[path: "text", "content"].string }
+        if !texts.isEmpty { page.subtitle = texts.joined(separator: " · ") }
+        let feed = ItemExtractor.extract(json["onResponseReceivedActions"])
+        page.videos = feed.items.compactMap { item in
+            switch item {
+            case .short(var video), .video(var video):
+                video.isShort = true
+                return video
+            default:
+                return nil
+            }
+        }
+        page.continuation = feed.continuation
+        return page
+    }
+}

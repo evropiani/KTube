@@ -89,7 +89,10 @@ struct ShortsViewer: View {
                     if value.startLocation.x < 30, value.translation.width > 90, abs(value.translation.height) < 80 { close() }
                 }
         )
-        .task { await shorts.start() }
+        .task {
+            AppModel.shared.viewerShorts = shorts
+            await shorts.start()
+        }
         .onChange(of: active, initial: true) { _, on in shorts.setActive(on) }
         .onDisappear { shorts.shutdown() }
     }
@@ -119,7 +122,7 @@ struct ShortsPager: View {
 
     var body: some View {
         GeometryReader { geo in
-            ShortsPagerRepresentable(shorts: shorts, insets: insets(geo), openChannel: openChannel)
+            ShortsPagerRepresentable(shorts: shorts, insets: insets(geo), scrollRequest: shorts.scrollRequest, openChannel: openChannel)
                 .ignoresSafeArea()
         }
     }
@@ -142,6 +145,7 @@ struct ShortsPager: View {
 private struct ShortsPagerRepresentable: UIViewControllerRepresentable {
     let shorts: ShortsModel
     let insets: EdgeInsets
+    let scrollRequest: ShortsModel.ScrollRequest?
     let openChannel: (String) -> Void
 
     func makeUIViewController(context: Context) -> ShortsPagerController {
@@ -152,6 +156,7 @@ private struct ShortsPagerRepresentable: UIViewControllerRepresentable {
         controller.openChannel = openChannel
         controller.update(insets: insets)
         controller.sync()
+        if let scrollRequest { controller.handle(scrollRequest) }
     }
 }
 
@@ -267,6 +272,19 @@ final class ShortsPagerController: UIViewController, UICollectionViewDataSource,
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle() }
 
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { settle() }
+
+    private var handledScroll = 0
+
+    /** The model asks to go to a Short (auto-scroll, not interested): slide there. */
+    func handle(_ request: ShortsModel.ScrollRequest) {
+        guard request.serial > handledScroll else { return }
+        handledScroll = request.serial
+        guard let index = ids.firstIndex(of: request.id), lastSize.height > 0 else { return }
+        shorts.show(request.id)
+        collection.setContentOffset(CGPoint(x: 0, y: CGFloat(index) * lastSize.height), animated: true)
+    }
+
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate { settle() }
     }
@@ -354,8 +372,40 @@ private struct ShortPage: View {
                 ShortError(message: error) { shorts.retry(id) }
                     .padding(.horizontal, 36)
             }
-            ShortOverlay(video: shown, details: shorts.details[id], openChannel: openChannel)
+            if isCurrent, let cue = shorts.cue, !cue.text.isEmpty {
+                // Captions, above the channel and title, as in YouTube.
+                Text(cue.text)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.black.opacity(0.6)))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.horizontal, 70)
+                    .padding(.bottom, bottomInset + 170)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+            ShortOverlay(video: shown, details: shorts.details[id], reel: shorts.reels[id], shorts: shorts, openChannel: openChannel)
                 .padding(.bottom, bottomInset + 14)
+            if shorts.hidden.contains(id) {
+                // "Not interested": the Short is gone, with a word on why.
+                Color.black
+                    .overlay {
+                        VStack(spacing: 10) {
+                            Image(systemName: "hand.thumbsdown.fill").font(.system(size: 34))
+                            Text("You won't see this Short again.")
+                                .font(KFont.titleSmall)
+                            Text("YouTube will use that to choose what it shows you.")
+                                .font(KFont.labelMedium)
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(30)
+                    }
+            }
             if isCurrent, shorts.duration > 0 {
                 ShortProgress(shorts: shorts)
                     .padding(.bottom, bottomInset)
@@ -413,7 +463,13 @@ private struct ShortError: View {
 private struct ShortOverlay: View {
     let video: VideoItem
     let details: VideoDetails?
+    let reel: ReelInfo?
+    let shorts: ShortsModel
     let openChannel: (String) -> Void
+
+    private func open(_ kind: ShortsSheet.Kind) {
+        AppModel.shared.ui.shortsSheet = ShortsSheet(kind: kind, videoId: video.id, shorts: shorts)
+    }
 
     var body: some View {
         VStack {
@@ -436,15 +492,29 @@ private struct ShortOverlay: View {
                         }
                     }
                     if !video.title.isEmpty {
-                        Text(video.title)
-                            .font(KFont.bodyMedium)
+                        Button { open(.description) } label: {
+                            Text(video.title)
+                                .font(KFont.bodyMedium)
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if let sound = reel?.soundTitle {
+                        Button { open(reel?.soundToken != nil ? .sound : .description) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "music.note")
+                                Text(sound).lineLimit(1)
+                            }
+                            .font(KFont.labelMedium)
                             .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                ShortActions(video: video, details: details)
+                ShortActions(video: video, details: details) { open(.menu) }
             }
             .padding(.horizontal, 14)
             .shadow(color: .black.opacity(0.35), radius: 3)
@@ -460,6 +530,7 @@ private struct ShortOverlay: View {
 private struct ShortActions: View {
     let video: VideoItem
     let details: VideoDetails?
+    let openMenu: () -> Void
     @State private var likeStatus: LikeStatus?
     @State private var statusFor: String?
 
@@ -495,6 +566,7 @@ private struct ShortActions: View {
                     model.ui.downloadVideo = video
                 }
             }
+            ShortButton(icon: "ellipsis", title: "More", action: openMenu)
         }
     }
 

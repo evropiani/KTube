@@ -477,7 +477,7 @@ public actor InnerTube {
         _ = try await signedInPost("browse/edit_playlist", ["playlistId": "WL", "actions": [["removedVideoId": videoId, "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID"]]])
     }
 
-    private func signedInPost(_ endpoint: String, _ body: [String: Any]) async throws -> JSON {
+    func signedInPost(_ endpoint: String, _ body: [String: Any]) async throws -> JSON {
         guard session.isSignedIn else { throw InnerTubeError.notSignedIn }
         return try await post(endpoint, body)
     }

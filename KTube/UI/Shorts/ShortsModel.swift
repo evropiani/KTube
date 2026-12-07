@@ -39,6 +39,28 @@ final class ShortsModel {
     private(set) var frames: Set<String> = []
     /** Upright videos fill the screen; wide ones are shown whole. */
     private(set) var orientation: [String: Bool] = [:]
+    /** The sound and menu of each Short, from YouTube's Shorts player. */
+    private(set) var reels: [String: ReelInfo] = [:]
+    /** The audio languages of the Short on screen, when it's dubbed, and the one playing. */
+    private(set) var audioChoices: [AudioChoice] = []
+    private(set) var audioChoice: String?
+    /** The caption tracks of the Short on screen, and the one shown (captions off: nil). */
+    private(set) var captionTracks: [CaptionTrack] = []
+    private(set) var captionTrack: CaptionTrack?
+    private(set) var cue: CaptionCue?
+    /** The speed Shorts play at (a press and hold still plays at 2×). */
+    private(set) var speed: Double = 1
+    /** A quality picked in the menu for these Shorts; nil: the setting. */
+    private(set) var qualityOverride: VideoQuality?
+    /** Asks the pager to scroll to a Short (auto-scroll, not interested). */
+    private(set) var scrollRequest: ScrollRequest?
+    /** Shorts taken out with "Not interested". */
+    private(set) var hidden: Set<String> = []
+
+    struct ScrollRequest: Equatable {
+        let id: String
+        let serial: Int
+    }
 
     @ObservationIgnored private var slots: [String: ShortSlot] = [:]
     @ObservationIgnored private var streams: [String: StreamInfo] = [:]
@@ -47,6 +69,9 @@ final class ShortsModel {
     @ObservationIgnored private var active = false
     @ObservationIgnored private var startedFeed = false
     @ObservationIgnored private var recorded: Set<String> = []
+    @ObservationIgnored private var cues: [CaptionCue] = []
+    @ObservationIgnored private var captionsFor: String?
+    @ObservationIgnored private var scrollSerial = 0
     @ObservationIgnored private let launch: ShortsLaunch?
 
     /** [launch] nil: the Shorts tab's own feed. */
@@ -167,8 +192,16 @@ final class ShortsModel {
             boosted = false
             time = 0
             duration = durationOf(id)
+            audioChoices = []
+            audioChoice = nil
+            cue = nil
+            cues = []
+            captionsFor = nil
+            captionTracks = streams[id]?.captions ?? []
+            captionTrack = nil
         }
         guard active else { return }
+        setUpCaptions(id)
         // Everything else stops, and starts over when it's back on screen.
         for (key, slot) in slots where key != id {
             slot.player.pause()
@@ -241,6 +274,8 @@ final class ShortsModel {
             prepared.insert(id)
             if id == currentId {
                 if duration == 0 { duration = slot.duration }
+                captionTracks = info.captions
+                setUpCaptions(id)
                 play(slot)
             }
         } catch {
@@ -249,8 +284,9 @@ final class ShortsModel {
         }
     }
 
-    /** What the setting asks for on this network. */
-    private var quality: VideoQuality {
+    /** What the menu or the setting asks for on this network. */
+    var quality: VideoQuality {
+        if let qualityOverride { return qualityOverride }
         let settings = AppModel.shared.settings.settings
         return AppModel.shared.metered ? settings.cellularQuality : settings.quality
     }
@@ -263,7 +299,7 @@ final class ShortsModel {
             // Start as sharp as the setting allows (Auto: 1080p, 720p on mobile data);
             // a fixed setting is also the most it may climb to.
             let start = q == .auto ? (AppModel.shared.metered ? 720 : 1080) : q.rawValue
-            let asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, dropAbove: q == .auto ? nil : q.rawValue, userAgent: agent)
+            let asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, dropAbove: q == .auto ? nil : q.rawValue, audio: AppModel.shared.settings.settings.audioPreference, userAgent: agent)
             return AVPlayerItem(asset: asset)
         }
         if let muxed = info.bestMuxed {
@@ -275,11 +311,12 @@ final class ShortsModel {
     private func observe(_ item: AVPlayerItem, in slot: ShortSlot) {
         let id = slot.id
         slot.observations.append(item.observe(\.status, options: [.new]) { [weak self, weak slot] item, _ in
-            guard item.status == .failed else { return }
+            let status = item.status
             let message = item.error?.localizedDescription
             Task { @MainActor in
                 guard let slot else { return }
-                self?.failed(id, slot: slot, message: message)
+                if status == .failed { self?.failed(id, slot: slot, message: message) }
+                if status == .readyToPlay { await self?.loadAudioChoices(id, slot: slot) }
             }
         })
         slot.observations.append(item.observe(\.presentationSize, options: [.new]) { [weak self] item, _ in
@@ -317,14 +354,32 @@ final class ShortsModel {
         item.preferredForwardBufferDuration = 0
         guard !paused else { return }
         try? AVAudioSession.sharedInstance().setActive(true)
-        slot.player.playImmediately(atRate: boosted ? 2 : 1)
+        slot.player.playImmediately(atRate: boosted ? 2 : Float(speed))
+        if audioChoices.isEmpty, slot.player.currentItem?.status == .readyToPlay {
+            Task { await loadAudioChoices(slot.id, slot: slot) }
+        }
     }
 
-    /** At the end a Short starts over, as in YouTube. */
+    /** At the end a Short starts over, as in YouTube, or the next one comes (auto-scroll). */
     private func finished(_ id: String, slot: ShortSlot) {
         guard slots[id] === slot else { return }
+        if id == currentId, active, AppModel.shared.settings.settings.shortsAutoScroll, let next = nextId(after: id) {
+            scroll(to: next)
+            return
+        }
         slot.player.seek(to: .zero)
-        if id == currentId, active, !paused { slot.player.play() }
+        if id == currentId, active, !paused { slot.player.playImmediately(atRate: boosted ? 2 : Float(speed)) }
+    }
+
+    private func nextId(after id: String) -> String? {
+        guard let index = videos.firstIndex(where: { $0.id == id }) else { return nil }
+        return videos[(index + 1)...].first { !hidden.contains($0.id) }?.id
+    }
+
+    /** Has the pager scroll to [id]; it settles there and shows it. */
+    func scroll(to id: String) {
+        scrollSerial += 1
+        scrollRequest = ScrollRequest(id: id, serial: scrollSerial)
     }
 
     private func failed(_ id: String, slot: ShortSlot, message: String?) {
@@ -362,6 +417,10 @@ final class ShortsModel {
             }
         }
         if seconds > 0.05, slot.player.timeControlStatus == .playing, !ready { ready = true }
+        if !cues.isEmpty {
+            let next = WebVTT.cue(in: cues, at: seconds)
+            if next != cue { cue = next }
+        }
     }
 
     private func durationOf(_ id: String) -> Double {
@@ -394,6 +453,16 @@ final class ShortsModel {
                 if currentId == next, ready { record(next) }
             }
         }
+        // The sound and the menu: the Short on screen and the next one.
+        for next in videos[index...].prefix(2).map(\.id) where reels[next] == nil && !fetching.contains("r" + next) {
+            fetching.insert("r" + next)
+            Task { [weak self] in
+                let result = try? await AppModel.shared.api.reelItem(next)
+                guard let self else { return }
+                if let result { reels[next] = result }
+                fetching.remove("r" + next)
+            }
+        }
     }
 
     private func stopPlayback() {
@@ -406,7 +475,7 @@ final class ShortsModel {
     func togglePause() {
         guard let player = currentPlayer else { return }
         paused.toggle()
-        if paused { player.pause() } else { player.playImmediately(atRate: boosted ? 2 : 1) }
+        if paused { player.pause() } else { player.playImmediately(atRate: boosted ? 2 : Float(speed)) }
         Haptics.tap()
     }
 
@@ -418,7 +487,7 @@ final class ShortsModel {
             player.rate = 2
             Haptics.tap()
         } else {
-            player.rate = 1
+            player.rate = paused ? 0 : Float(speed)
         }
     }
 
@@ -427,6 +496,105 @@ final class ShortsModel {
         let target = CMTime(seconds: max(0, min(duration - 0.1, fraction * duration)), preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         time = target.seconds
+    }
+
+    // --------------------------------------------------------- the menu --
+
+    func setSpeed(_ value: Double) {
+        speed = value
+        if let player = currentPlayer, !paused, !boosted { player.rate = Float(value) }
+    }
+
+    /** A quality for these Shorts (nil: the setting). The ones loaded are loaded again. */
+    func setQuality(_ value: VideoQuality?) {
+        guard value != qualityOverride else { return }
+        qualityOverride = value
+        let position = currentPlayer?.currentTime()
+        for key in Array(slots.keys) { drop(key) }
+        guard let currentId else { return }
+        show(currentId)
+        if let position, position.seconds > 1 {
+            Task {
+                // Back to where it was once the new player has it.
+                for _ in 0..<40 {
+                    if let player = currentPlayer, player.currentItem?.status == .readyToPlay {
+                        _ = await player.seek(to: position)
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+            }
+        }
+    }
+
+    private func loadAudioChoices(_ id: String, slot: ShortSlot) async {
+        guard id == currentId, slots[id] === slot, let item = slot.player.currentItem else { return }
+        let result = await AudioTracks.load(item)
+        guard id == currentId, slots[id] === slot else { return }
+        audioChoices = result?.choices ?? []
+        audioChoice = result?.selected
+    }
+
+    func selectAudio(_ choice: String) {
+        guard let item = currentPlayer?.currentItem else { return }
+        audioChoice = choice
+        Task { await AudioTracks.select(choice, in: item) }
+    }
+
+    /** Captions for the Short on screen, when they're on (the same setting as videos). */
+    private func setUpCaptions(_ id: String) {
+        guard captionsFor != id else { return }
+        let settings = AppModel.shared.settings.settings
+        let tracks = streams[id]?.captions ?? []
+        captionTracks = tracks
+        guard settings.captionsOn, !tracks.isEmpty else { return }
+        captionsFor = id
+        let language = settings.captionLanguage
+        let pick = tracks.first { $0.languageCode == language && !$0.isAutoGenerated }
+            ?? tracks.first { $0.languageCode.hasPrefix(language) }
+            ?? tracks.first { !$0.isAutoGenerated }
+            ?? tracks.first
+        if let pick { loadCaptions(pick, for: id) }
+    }
+
+    /** Shows [track] for the Short on screen (nil: captions off, for Shorts and videos). */
+    func selectCaptions(_ track: CaptionTrack?) {
+        guard let currentId else { return }
+        captionsFor = currentId
+        AppModel.shared.settings.update {
+            $0.captionsOn = track != nil
+            if let track { $0.captionLanguage = track.languageCode }
+        }
+        guard let track else {
+            captionTrack = nil
+            cues = []
+            cue = nil
+            return
+        }
+        loadCaptions(track, for: currentId)
+    }
+
+    private func loadCaptions(_ track: CaptionTrack, for id: String) {
+        captionTrack = track
+        cues = []
+        cue = nil
+        Task {
+            guard let data = try? await AppModel.shared.api.get(track.vttURL()), currentId == id, captionTrack == track else { return }
+            cues = WebVTT.parse(String(decoding: data, as: UTF8.self))
+            cue = WebVTT.cue(in: cues, at: time)
+        }
+    }
+
+    /** "Not interested" / "Don't recommend channel": tells YouTube, and the Short goes. */
+    func sendFeedback(_ token: String, for id: String) async -> Bool {
+        do {
+            try await AppModel.shared.api.feedback(token)
+        } catch {
+            return false
+        }
+        hidden.insert(id)
+        if id == currentId, let next = nextId(after: id) { scroll(to: next) }
+        return true
     }
 
     /** Shorts watched go into the history on the phone, like other videos. */
