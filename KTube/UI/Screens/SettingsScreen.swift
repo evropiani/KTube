@@ -342,6 +342,11 @@ private struct ContentSettings: View {
         } footer: {
             Footnote(text: "Ads are never shown: KTube leaves them out of every feed and never plays them.")
         }
+        Section {
+            Toggle("Restricted Mode", isOn: Binding(get: { model.settings.settings.restrictedMode }, set: { model.setRestrictedMode($0) }))
+        } footer: {
+            Footnote(text: "YouTube leaves out videos that may be mature, in feeds, search and comments. It's YouTube's own filter, so it isn't perfect.")
+        }
     }
 }
 

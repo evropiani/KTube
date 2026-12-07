@@ -120,6 +120,11 @@ struct MainUI: View {
                 .environment(\.theme, theme)
                 .presentationDetents(sheet.kind == .menu ? Set<PresentationDetent>([.medium, .large]) : Set<PresentationDetent>([.large]))
         }
+        .sheet(isPresented: Binding(get: { ui.voiceSearchOpen }, set: { ui.voiceSearchOpen = $0 })) {
+            VoiceSearchSheet()
+                .environment(\.theme, theme)
+                .presentationDetents([.fraction(0.4)])
+        }
         .sheet(isPresented: Binding(get: { ui.switchChannelOpen }, set: { ui.switchChannelOpen = $0 })) {
             SwitchChannelSheet()
                 .environment(\.theme, theme)
@@ -233,6 +238,7 @@ struct RouteView: View {
         case .accountPlaylist(let id, _): PlaylistScreen(playlistId: id, owned: true)
         case .accountPlaylists: AccountPlaylistsScreen()
         case .notifications: NotificationsScreen()
+        case .hashtag(let tag): HashtagScreen(tag: tag)
         case .accountHistory: AccountHistoryScreen()
         case .localSubscriptions: LocalSubscriptionsScreen()
         case .subscriptions: SubscriptionsScreen(asPage: true)

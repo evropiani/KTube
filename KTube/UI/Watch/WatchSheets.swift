@@ -436,6 +436,17 @@ struct LinkedText: View {
                 result[attributed].link = Links.clean(url)
             }
         }
+        // Hashtags open their page, as on YouTube.
+        if let regex = try? NSRegularExpression(pattern: #"(?<![\w&])#([\p{L}\p{N}_]+)"#) {
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let tag = ns.substring(with: match.range(at: 1))
+                guard tag.contains(where: \.isLetter),
+                      let encoded = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                      let range = Range(match.range, in: text), let attributed = Range(range, in: result),
+                      result[attributed].link == nil else { continue }
+                result[attributed].link = URL(string: "https://www.youtube.com/hashtag/\(encoded)")
+            }
+        }
         if let regex = try? NSRegularExpression(pattern: #"(?<![\d:])(\d{1,2}:)?\d{1,2}:\d{2}(?![\d:])"#) {
             for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
                 let stamp = ns.substring(with: match.range)

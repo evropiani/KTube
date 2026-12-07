@@ -32,6 +32,8 @@ final class ChannelModel {
     func select(_ title: String) {
         guard let page, let target = page.tabs.first(where: { $0.title == title }), title != tab else { return }
         tab = title
+        // The Posts tab loads its own list.
+        guard title != "Posts" else { return }
         let channelId = page.channel.id
         feed.reset { try await AppModel.shared.api.channel(channelId, params: target.params).feed }
         feed.more = { try await AppModel.shared.api.browseContinuation($0) }
@@ -48,7 +50,18 @@ struct ChannelScreen: View {
         let c = theme.colors
         Group {
             if let model {
-                if let page = model.page {
+                if let page = model.page, model.tab == "Posts" {
+                    // Posts aren't videos: their own list, under the same header.
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ChannelHeader(page: page)
+                            ChipsRow(chips: page.tabs.map(\.title), selected: model.tab) { model.select($0) }
+                            ChannelPostsView(channelId: page.channel.id)
+                        }
+                        .padding(.bottom, 30)
+                    }
+                    .navigationTitle(page.channel.title)
+                } else if let page = model.page {
                     FeedList(feed: model.feed, emptyTitle: "Nothing here", emptyMessage: "This channel hasn't posted anything here.", emptyIcon: "rectangle.stack", compact: model.tab != "Videos" && model.tab != "Live") {
                         ChannelHeader(page: page)
                         ChipsRow(chips: page.tabs.map(\.title), selected: model.tab) { model.select($0) }

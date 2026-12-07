@@ -58,6 +58,16 @@ struct SearchBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear")
                 .transition(.scale.combined(with: .opacity))
+            } else {
+                Button {
+                    focused = false
+                    ui.voiceSearchOpen = true
+                } label: {
+                    Image(systemName: "mic.fill").foregroundStyle(c.ink2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Search by voice")
+                .transition(.scale.combined(with: .opacity))
             }
         }
         .padding(.horizontal, 18)

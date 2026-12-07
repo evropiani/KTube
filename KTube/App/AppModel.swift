@@ -42,6 +42,7 @@ enum Route: Hashable {
     case settings
     case settingsPage(SettingsPage)
     case notifications
+    case hashtag(String)
 }
 
 enum SettingsPage: String, Hashable, CaseIterable {
@@ -69,6 +70,8 @@ final class UIState {
     var tvLinkOpen = false
     /** The account's channels, to act as another. */
     var switchChannelOpen = false
+    /** Searching by voice. */
+    var voiceSearchOpen = false
     var shareItem: ShareItem?
     /** The Shorts player opened from a feed, over everything. */
     var shortsViewer: ShortsLaunch?
@@ -155,7 +158,14 @@ final class AppModel {
         }
         monitor.start(queue: DispatchQueue(label: "ktube.network"))
         Task { await api.updateRegion(gl: settings.settings.region) }
+        let restricted = settings.settings.restrictedMode
+        Task { await api.setRestrictedMode(restricted) }
         account.restore()
+    }
+
+    func setRestrictedMode(_ on: Bool) {
+        settings.update { $0.restrictedMode = on }
+        Task { await api.setRestrictedMode(on) }
     }
 
     func setRegion(_ code: String) {
@@ -167,6 +177,8 @@ final class AppModel {
 
     func open(_ route: Route) {
         if player.presentation == .expanded { player.minimize() }
+        // A page opened from the Shorts viewer (a hashtag, a channel) shows in place of it.
+        if ui.shortsViewer != nil { ui.shortsViewer = nil }
         ui.push(route)
     }
 
@@ -241,6 +253,8 @@ final class AppModel {
             ui.select(.search)
             ui.searchQuery = q
             ui.submittedQuery = q
+        case .hashtag(let tag):
+            open(.hashtag(tag))
         case .unresolved(let url):
             Task {
                 switch try? await api.resolve(url) {

@@ -114,6 +114,29 @@ final class LiveTests: XCTestCase {
         }
     }
 
+    func testPostsAndHashtag() async throws {
+        let posts = try await api.channelPosts("UCX6OQ3DkcsbYNE6H8uQQuVA")
+        print("posts", posts.posts.count, posts.posts.first.map { "\($0.author): \($0.text.prefix(30)) images \($0.images.count) poll \($0.pollChoices.count)" } ?? "-", posts.continuation != nil)
+        XCTAssertFalse(posts.posts.isEmpty)
+        if let token = posts.continuation {
+            let more = try await api.postsContinuation(token)
+            print("more posts", more.posts.count)
+            XCTAssertFalse(more.posts.isEmpty)
+        }
+        let tag = try await api.hashtag("gaming")
+        print("hashtag", tag.title ?? "-", tag.subtitle ?? "-", tag.feed.items.count, tag.feed.continuation != nil)
+        XCTAssertFalse(tag.feed.items.isEmpty)
+    }
+
+    func testRestrictedMode() async throws {
+        let open = try await api.search("horror movie trailer")
+        await api.setRestrictedMode(true)
+        let restricted = try await api.search("horror movie trailer")
+        await api.setRestrictedMode(false)
+        print("restricted mode", open.items.count, restricted.items.count, Set(open.items.map(\.id)).subtracting(restricted.items.map(\.id)).count, "left out")
+        XCTAssertFalse(restricted.items.isEmpty)
+    }
+
     func testShorts() async throws {
         let page = try await api.shorts()
         print("shorts", page.videos.count, page.videos.prefix(3).map(\.id), page.continuation != nil)

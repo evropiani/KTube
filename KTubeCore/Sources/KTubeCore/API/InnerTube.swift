@@ -35,6 +35,8 @@ public actor InnerTube {
     private var bootstrapped = false
     /** The visitor id playback uses: never the signed-in browser's, so watching isn't tied to it. */
     private var playbackVisitor: String?
+    /** Restricted Mode: YouTube leaves out what may be mature, in every answer. */
+    private var restrictedMode = false
     /** youtube.com's player version stamp, which its own player requests carry. */
     var signatureTimestamp: Int?
     /** The client whose streams YouTube last handed over, and when: its next answers needn't be checked. */
@@ -52,6 +54,10 @@ public actor InnerTube {
             config.requestCachePolicy = .reloadIgnoringLocalCacheData
             return URLSession(configuration: config)
         }()
+    }
+
+    public func setRestrictedMode(_ on: Bool) {
+        restrictedMode = on
     }
 
     /** Acts as another of the account's channels from now on (nil: its own). */
@@ -169,7 +175,7 @@ public actor InnerTube {
         }
         // Every client of YouTube's has a visitor id; a request without one looks like a bot.
         if let visitor { c["visitorData"] = visitor }
-        var user: [String: Any] = ["lockedSafetyMode": false]
+        var user: [String: Any] = ["lockedSafetyMode": restrictedMode]
         if client.name == "WEB", let delegated = session.delegatedSessionId, session.isSignedIn {
             user["onBehalfOfUser"] = delegated
         }

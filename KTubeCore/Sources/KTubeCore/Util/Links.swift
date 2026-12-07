@@ -9,6 +9,7 @@ public enum Links {
         /** A handle or custom URL that needs resolving: pass it to `InnerTube.resolve`. */
         case unresolved(String)
         case search(String)
+        case hashtag(String)
     }
 
     private static let idPattern = #"^[A-Za-z0-9_-]{11}$"#
@@ -50,6 +51,8 @@ public enum Links {
                 if parts.count > 1 { return .channel(parts[1]) }
             case "results":
                 if let q = query("search_query") { return .search(q) }
+            case "hashtag":
+                if parts.count > 1 { return .hashtag(parts[1].removingPercentEncoding ?? parts[1]) }
             case "watch":
                 break
             default:

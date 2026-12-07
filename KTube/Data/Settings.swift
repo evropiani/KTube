@@ -45,6 +45,8 @@ struct Settings: Codable, Equatable {
     var region = "US"
     var hideShorts = false
     var hideWatched = false
+    /** Restricted Mode: YouTube leaves out what may be mature. */
+    var restrictedMode = false
     // Playback
     var autoplay = true
     var quality: VideoQuality = .auto

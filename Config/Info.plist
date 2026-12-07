@@ -6,6 +6,10 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>KTube listens only while you search by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>KTube turns what you say into a search. On iPhones that can, this happens on the phone itself.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>KTube saves the clips and videos you choose to your photo library.</string>
 	<key>UILaunchScreen</key>

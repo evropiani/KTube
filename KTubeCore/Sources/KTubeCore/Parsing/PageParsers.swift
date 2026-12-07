@@ -5,7 +5,7 @@ public enum ChannelParser {
     public static let videosParams = "EgZ2aWRlb3PyBgQKAjoA"
 
     /** The tabs KTube shows, in this order. */
-    public static let shownTabs = ["Videos", "Shorts", "Live", "Playlists", "Podcasts", "Releases"]
+    public static let shownTabs = ["Videos", "Shorts", "Live", "Playlists", "Posts", "Podcasts", "Releases"]
 
     public static func parse(_ json: JSON, id: String) -> ChannelPage {
         let metadata = json[path: "metadata", "channelMetadataRenderer"]
