@@ -102,54 +102,170 @@ struct ShortsViewer: View {
 
 // ------------------------------------------------------------- the pager --
 
-/** The Shorts, a screen each, paging vertically. */
+/**
+ * The Shorts, a screen each, paging vertically. It covers the whole screen
+ * (behind the bars); the bars' room is kept inside each page, read from
+ * where the pager is put.
+ */
 struct ShortsPager: View {
     let shorts: ShortsModel
     /** The viewer covers the whole screen; the tab's Shorts run down behind the tab bar. */
     let fullScreen: Bool
     let openChannel: (String) -> Void
-    @State private var position: String?
 
     var body: some View {
-        // Every page is exactly the scroll view, which covers the whole screen;
-        // the bars' room (status bar, tab bar, home indicator) is kept inside each page.
         GeometryReader { geo in
-            let insets = geo.safeAreaInsets
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(shorts.videos) { video in
-                        ShortPage(
-                            video: video,
-                            shorts: shorts,
-                            isCurrent: shorts.currentId == video.id,
-                            topInset: insets.top,
-                            bottomInset: insets.bottom,
-                            openChannel: openChannel
-                        )
-                        .containerRelativeFrame([.horizontal, .vertical])
-                        .clipped()
-                        .id(video.id)
-                    }
-                    if shorts.continuation != nil {
-                        ProgressView().tint(.white)
-                            .containerRelativeFrame([.horizontal, .vertical])
-                            .task { await shorts.loadMore() }
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: $position)
-            .scrollIndicators(.hidden)
-            .ignoresSafeArea()
-            .onAppear { position = shorts.currentId }
-            .onChange(of: position) { _, id in
-                if let id { shorts.show(id) }
-            }
-            .onChange(of: shorts.currentId) { _, id in
-                if position == nil || !shorts.videos.contains(where: { $0.id == position }) { position = id }
-            }
+            ShortsPagerRepresentable(shorts: shorts, insets: geo.safeAreaInsets, openChannel: openChannel)
+                .ignoresSafeArea()
         }
+    }
+}
+
+/**
+ * The paging itself, in UIKit: a collection view that pages by exactly one
+ * screen, with each page a SwiftUI ShortPage. SwiftUI's own paging scroll
+ * view kept pages a little off the screen's height.
+ */
+private struct ShortsPagerRepresentable: UIViewControllerRepresentable {
+    let shorts: ShortsModel
+    let insets: EdgeInsets
+    let openChannel: (String) -> Void
+
+    func makeUIViewController(context: Context) -> ShortsPagerController {
+        ShortsPagerController(shorts: shorts)
+    }
+
+    func updateUIViewController(_ controller: ShortsPagerController, context: Context) {
+        controller.openChannel = openChannel
+        controller.update(insets: insets)
+        controller.sync()
+    }
+}
+
+final class ShortsPagerController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
+    private let shorts: ShortsModel
+    var openChannel: (String) -> Void = { _ in }
+    private var insets = EdgeInsets()
+    private var ids: [String] = []
+    private var lastSize: CGSize = .zero
+    private var placed = false
+    private let layout: UICollectionViewFlowLayout = {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .vertical
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        layout.sectionInset = .zero
+        return layout
+    }()
+    private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
+
+    init(shorts: ShortsModel) {
+        self.shorts = shorts
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        collection.backgroundColor = .black
+        collection.isPagingEnabled = true
+        collection.contentInsetAdjustmentBehavior = .never
+        collection.insetsLayoutMarginsFromSafeArea = false
+        collection.showsVerticalScrollIndicator = false
+        collection.scrollsToTop = false
+        collection.decelerationRate = .fast
+        collection.dataSource = self
+        collection.delegate = self
+        collection.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "short")
+        collection.frame = view.bounds
+        collection.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(collection)
+        ids = shorts.videos.map(\.id)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let size = view.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        if size != lastSize {
+            let index = currentIndex
+            lastSize = size
+            layout.itemSize = size
+            layout.invalidateLayout()
+            collection.layoutIfNeeded()
+            if placed { scroll(to: index) }
+        }
+        if !placed, !ids.isEmpty {
+            placed = true
+            scroll(to: ids.firstIndex(of: shorts.currentId ?? "") ?? 0)
+        }
+    }
+
+    func update(insets new: EdgeInsets) {
+        guard new != insets else { return }
+        insets = new
+        collection.reloadData()
+    }
+
+    /** Takes in Shorts added to the feed (more loaded, or a fresh start). */
+    func sync() {
+        let new = shorts.videos.map(\.id)
+        guard new != ids else { return }
+        let old = ids
+        ids = new
+        if !old.isEmpty, new.count > old.count, Array(new.prefix(old.count)) == old {
+            collection.insertItems(at: (old.count..<new.count).map { IndexPath(item: $0, section: 0) })
+        } else {
+            collection.reloadData()
+            placed = false
+            view.setNeedsLayout()
+        }
+    }
+
+    private var currentIndex: Int {
+        guard lastSize.height > 0 else { return 0 }
+        return max(0, min(ids.count - 1, Int((collection.contentOffset.y / lastSize.height).rounded())))
+    }
+
+    private func scroll(to index: Int) {
+        guard index >= 0, index < ids.count, lastSize.height > 0 else { return }
+        collection.setContentOffset(CGPoint(x: 0, y: CGFloat(index) * lastSize.height), animated: false)
+        // Not during the layout pass: the model's change redraws SwiftUI.
+        DispatchQueue.main.async { [weak self] in self?.settle() }
+    }
+
+    /** The pager came to rest: that Short plays; near the end, more are fetched. */
+    private func settle() {
+        let index = currentIndex
+        guard let id = ids[safe: index] else { return }
+        shorts.show(id)
+        if index >= ids.count - 3 { Task { await shorts.loadMore() } }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle() }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { settle() }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { ids.count }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "short", for: indexPath)
+        let id = ids[indexPath.item]
+        let video = shorts.videos.first { $0.id == id } ?? VideoItem(id: id, title: "", isShort: true)
+        let shorts = shorts
+        let insets = insets
+        let openChannel = openChannel
+        cell.contentConfiguration = UIHostingConfiguration {
+            ShortPage(video: video, shorts: shorts, topInset: insets.top, bottomInset: insets.bottom, openChannel: openChannel)
+                .ignoresSafeArea()
+        }
+        .margins(.all, 0)
+        .background(Color.black)
+        return cell
     }
 }
 
@@ -158,7 +274,6 @@ struct ShortsPager: View {
 private struct ShortPage: View {
     let video: VideoItem
     let shorts: ShortsModel
-    let isCurrent: Bool
     let topInset: CGFloat
     let bottomInset: CGFloat
     let openChannel: (String) -> Void
@@ -166,6 +281,7 @@ private struct ShortPage: View {
 
     var body: some View {
         let id = video.id
+        let isCurrent = shorts.currentId == id
         let shown = shorts.video(id) ?? video
         let error = shorts.errors[id]
         ZStack {
@@ -225,7 +341,7 @@ private struct ShortPage: View {
 
     private func pressing(_ down: Bool) {
         pressTask?.cancel()
-        guard isCurrent else { return }
+        guard shorts.currentId == video.id else { return }
         if down {
             pressTask = Task {
                 try? await Task.sleep(nanoseconds: 300_000_000)
