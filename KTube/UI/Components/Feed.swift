@@ -120,12 +120,16 @@ struct FeedList<Header: View>: View {
     var emptyMessage = ""
     var emptyIcon = "play.rectangle"
     var compact = false
+    /** Changes when the list should go back to its top (its tab tapped again). */
+    var scrollToTop = 0
     @ViewBuilder var header: Header
 
     var body: some View {
         let shown = visibleItems(feed.items, settings: theme.settings)
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                Color.clear.frame(height: 0).id("feed-top")
                 header
                 if feed.loading && feed.items.isEmpty {
                     LoadingCards()
@@ -148,6 +152,10 @@ struct FeedList<Header: View>: View {
             .padding(.bottom, 24)
         }
         .refreshable { await feed.load() }
+        .onChange(of: scrollToTop) { _, _ in
+            withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("feed-top", anchor: .top) }
+        }
+        }
         .task { await feed.loadIfNeeded() }
     }
 }

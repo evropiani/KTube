@@ -107,10 +107,17 @@ final class UIState {
 
     func selectDownloads() { select(.downloads) }
 
+    /** How often each tab was tapped while already on its start page: Home and Shorts refresh. */
+    private(set) var tabTaps: [MainTab: Int] = [:]
+
     func select(_ newTab: MainTab) {
         if newTab == tab {
-            // Tapping the tab you're on goes back to its start.
-            paths[newTab] = []
+            // Tapping the tab you're on goes back to its start; on its start, it refreshes.
+            if path(for: newTab).isEmpty {
+                tabTaps[newTab, default: 0] += 1
+            } else {
+                paths[newTab] = []
+            }
         } else {
             if tab != .search { previousTab = tab }
             tab = newTab

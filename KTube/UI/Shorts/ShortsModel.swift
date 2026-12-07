@@ -69,6 +69,8 @@ final class ShortsModel {
     @ObservationIgnored private var active = false
     @ObservationIgnored private var startedFeed = false
     @ObservationIgnored private var recorded: Set<String> = []
+    /** Shorts the feed listed before a refresh: the next load leaves them out. */
+    @ObservationIgnored private var listed: Set<String> = []
     @ObservationIgnored private var cues: [CaptionCue] = []
     @ObservationIgnored private var captionsFor: String?
     @ObservationIgnored private var scrollSerial = 0
@@ -105,8 +107,20 @@ final class ShortsModel {
         loadingFeed = true
         feedError = nil
         do {
-            let page = try await AppModel.shared.api.shorts()
-            videos = unique(page.videos)
+            let api = AppModel.shared.api
+            var page = try await api.shorts()
+            // Shorts shown before or watched are left out, so a refresh brings new ones;
+            // YouTube's sequence is followed a little further if that leaves too few.
+            let skip = listed.union(AppModel.shared.library.history.prefix(400).map(\.video.id))
+            var fresh = page.videos.filter { !skip.contains($0.id) }
+            var tries = 0
+            while fresh.count < 6, let token = page.continuation, tries < 3 {
+                tries += 1
+                let next = try await api.shortsContinuation(token)
+                fresh += next.videos.filter { !skip.contains($0.id) }
+                page.continuation = next.continuation == token ? nil : next.continuation
+            }
+            videos = unique(fresh.isEmpty ? page.videos : fresh)
             continuation = page.continuation
             if currentId == nil || !videos.contains(where: { $0.id == currentId }) {
                 currentId = videos.first?.id
@@ -129,10 +143,12 @@ final class ShortsModel {
 
     /** Starts over with fresh Shorts (pull to refresh on the tab). */
     func refresh() async {
+        listed.formUnion(videos.map(\.id))
         stopPlayback()
         streams.removeAll()
         details.removeAll()
         errors.removeAll()
+        hidden.removeAll()
         currentId = nil
         await loadFeed()
     }

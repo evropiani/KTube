@@ -43,6 +43,12 @@ struct ShortsScreen: View {
             .padding(.trailing, 8)
         }
         .toolbar(.hidden, for: .navigationBar)
+        // Shorts tapped again while on it: new Shorts, from the top.
+        .onChange(of: ui.tabTaps[.shorts]) { _, _ in
+            guard !shorts.loadingFeed else { return }
+            Haptics.tap()
+            Task { await shorts.refresh() }
+        }
         .onChange(of: active, initial: true) { _, on in
             // The feed loads the first time the tab is opened, not at launch.
             if on { Task { await shorts.start() } }

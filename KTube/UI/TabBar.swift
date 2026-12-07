@@ -190,9 +190,11 @@ struct LensTabBar: View {
                         let index = min(tabs.count - 1, max(0, Int(value.location.x / slot)))
                         lastSlot = nil
                         if tabs[index] != ui.tab { Haptics.select() }
+                        // Sliding the lens back to the tab you're on isn't a tap: only a tap refreshes it.
+                        let tapped = abs(value.translation.width) < 14 && abs(value.translation.height) < 14
                         withAnimation(theme.reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.7)) {
                             fingerX = nil
-                            AppModel.shared.ui.select(tabs[index])
+                            if tabs[index] != ui.tab || tapped { AppModel.shared.ui.select(tabs[index]) }
                         }
                     }
             )

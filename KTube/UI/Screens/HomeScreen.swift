@@ -30,7 +30,10 @@ enum LocalFeeds {
     static func recommendations() async -> [VideoItem] {
         let model = AppModel.shared
         let api = model.api
-        let recent = Array(model.library.history.prefix(8).map(\.video.id))
+        // The last two watched always count; six more come from the 25 before, picked
+        // afresh each time, so a refresh brings other videos up.
+        let history = model.library.history.map(\.video.id)
+        let recent = Array(history.prefix(2)) + Array(history.dropFirst(2).prefix(25).shuffled().prefix(6))
         let watched = Set(model.library.history.map(\.video.id))
         let subscriptions = model.library.subscriptions
         async let relatedLists: [[VideoItem]] = withTaskGroup(of: (Int, [VideoItem]).self) { group in
@@ -50,7 +53,9 @@ enum LocalFeeds {
         async let fresh = uploads(subscriptions, days: 14)
         let related = await relatedLists
         let newUploads = await fresh.map(\.video)
-        return LocalRecommendations.mix([newUploads] + related, watched: watched, limit: 120)
+        // Each list starts a little further in each time, and the lists take turns in a new order.
+        let shuffled = related.map { list in Array(list.dropFirst(list.count > 8 ? Int.random(in: 0...3) : 0)) }.shuffled()
+        return LocalRecommendations.mix([newUploads] + shuffled, watched: watched, limit: 120)
     }
 }
 
@@ -69,6 +74,32 @@ final class HomeModel {
     private(set) var chips: [Chip] = []
     var selected: String?
     @ObservationIgnored private var configuredFor: Bool?
+    /** What the last loads put at the top: a refresh moves it down, so something new comes up. */
+    @ObservationIgnored private var shown: Set<String> = []
+
+    /**
+     * A feed page as it should look this time: what was on top before goes to
+     * the end, and with [shuffle] (feeds made on the phone, and topic searches,
+     * which YouTube answers the same way each time) the rest is mixed.
+     */
+    private func freshen(_ page: FeedPage, shuffle: Bool) -> FeedPage {
+        var unseen: [FeedItem] = []
+        var seen: [FeedItem] = []
+        for item in page.items {
+            if shown.contains(item.id) { seen.append(item) } else { unseen.append(item) }
+        }
+        if shuffle { unseen.shuffle() }
+        var result = page
+        result.items = unseen + seen
+        if shown.count > 500 { shown.removeAll() }
+        shown.formUnion(result.items.prefix(20).map(\.id))
+        return result
+    }
+
+    /** Loads the chip on show again, with something new on top. */
+    func refresh() async {
+        await feed.load()
+    }
 
     func configure(signedIn: Bool, force: Bool = false) async {
         guard force || configuredFor != signedIn else { return }
@@ -79,7 +110,7 @@ final class HomeModel {
                 let result = try await AppModel.shared.api.home()
                 self?.chips = result.chips.map { Chip(title: $0.title, token: $0.token) }
                 if self?.selected == nil { self?.selected = self?.chips.first?.title }
-                return result.page
+                return self?.freshen(result.page, shuffle: false) ?? result.page
             }
             feed.more = { try await AppModel.shared.api.browseContinuation($0) }
         } else {
@@ -95,20 +126,35 @@ final class HomeModel {
         selected = title
         let chip = chips.first { $0.title == title }
         if let token = chip?.token {
-            feed.reset { try await AppModel.shared.api.browseContinuation(token) }
+            feed.reset { [weak self] in
+                let page = try await AppModel.shared.api.browseContinuation(token)
+                return self?.freshen(page, shuffle: false) ?? page
+            }
             feed.more = { try await AppModel.shared.api.browseContinuation($0) }
         } else if title == "For You" {
-            feed.reset {
+            feed.reset { [weak self] in
                 let videos = await LocalFeeds.recommendations()
-                return FeedPage(items: videos.map { .video($0) })
+                let page = FeedPage(items: videos.map { .video($0) })
+                return self?.freshen(page, shuffle: true) ?? page
             }
         } else if chip?.token == nil, configuredFor == true, title == chips.first?.title {
-            feed.reset { try await AppModel.shared.api.home().page }
+            feed.reset { [weak self] in
+                let page = try await AppModel.shared.api.home().page
+                return self?.freshen(page, shuffle: false) ?? page
+            }
             feed.more = { try await AppModel.shared.api.browseContinuation($0) }
         } else {
             let query = title == "Popular" ? "trending" : title
             let filter = SearchFilter(sort: title == "Popular" ? .viewCount : .relevance, kind: .video, uploadDate: title == "Popular" ? .week : .month)
-            feed.reset { try await AppModel.shared.api.search(query, filter: filter) }
+            feed.reset { [weak self] in
+                // Two pages, so a refresh has more to choose from.
+                var page = try await AppModel.shared.api.search(query, filter: filter)
+                if let token = page.continuation, let next = try? await AppModel.shared.api.searchContinuation(token) {
+                    page.items += next.items
+                    page.continuation = next.continuation
+                }
+                return self?.freshen(page, shuffle: true) ?? page
+            }
             feed.more = { try await AppModel.shared.api.searchContinuation($0) }
         }
         if load { Task { await feed.load() } }
@@ -126,7 +172,8 @@ struct HomeScreen: View {
             feed: home.feed,
             emptyTitle: signedIn ? "Nothing to show yet" : "Your Home fills up as you watch",
             emptyMessage: signedIn ? "Pull down to try again." : "Watch a few videos or subscribe to channels, and KTube puts together a feed for you, on your phone.",
-            emptyIcon: "house"
+            emptyIcon: "house",
+            scrollToTop: model.ui.tabTaps[.home] ?? 0
         ) {
             BrandBar {
                 NotificationsButton()
@@ -140,6 +187,11 @@ struct HomeScreen: View {
         .background(theme.colors.background)
         .toolbar(.hidden, for: .navigationBar)
         .task(id: signedIn) { await home.configure(signedIn: signedIn) }
+        // Home tapped again while on it: back to the top, with a fresh feed.
+        .onChange(of: model.ui.tabTaps[.home]) { _, _ in
+            Haptics.tap()
+            Task { await home.refresh() }
+        }
     }
 }
 
