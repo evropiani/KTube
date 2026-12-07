@@ -600,6 +600,10 @@ struct VideoMenuItems: View {
     var body: some View {
         let model = AppModel.shared
         Button { model.play(video, playlistId: video.playlistId) } label: { Label("Play", systemImage: "play.fill") }
+        if model.player.video != nil, model.player.video?.id != video.id {
+            Button { model.player.playNextInQueue(video) } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+            Button { model.player.addToQueue(video) } label: { Label("Add to Queue", systemImage: "text.badge.plus") }
+        }
         Button { model.toggleWatchLater(video) } label: {
             model.library.isInWatchLater(video.id)
                 ? Label("Remove from Watch Later", systemImage: "clock.badge.xmark")

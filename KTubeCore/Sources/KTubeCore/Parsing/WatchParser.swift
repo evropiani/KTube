@@ -58,6 +58,15 @@ public enum WatchParser {
             ?? secondary["description"].text
             ?? ""
 
+        details.heatmap = HeatmapParser.parse(json)
+        // Live chat (or its replay, for a stream that has ended).
+        let chat = results[path: "conversationBar", "liveChatRenderer"]
+        if chat.exists {
+            details.liveChatIsReplay = chat["isReplay"].bool ?? false
+            details.liveChatToken = chat.find("reloadContinuationData")["continuation"].string
+                ?? chat[path: "header", "liveChatHeaderRenderer"].find("continuation").string
+        }
+
         // Related videos (sidebar), without adverts.
         let related = ItemExtractor.extract(results["secondaryResults"])
         details.related = related.items

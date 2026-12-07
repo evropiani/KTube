@@ -328,6 +328,12 @@ struct PlayerSurface: View {
             CaptionsView(fullscreen: fullscreen)
                 .allowsHitTesting(false)
 
+            // The creator's end screen, under the controls while they show.
+            if !player.controlsVisible || player.ended {
+                EndscreenView()
+            }
+            CardTeaserView(fullscreen: fullscreen)
+
             if let feedback {
                 SeekRipple(feedback: feedback)
                     .allowsHitTesting(false)
@@ -423,14 +429,16 @@ private struct CaptionsView: View {
 
     var body: some View {
         let player = AppModel.shared.player
+        let settings = AppModel.shared.settings.settings
         if let cue = player.cue, !cue.text.isEmpty {
             Text(cue.text)
-                .font(.system(size: fullscreen ? 20 : 15, weight: .medium))
+                .font(.system(size: settings.captionSize.points * (fullscreen ? 1.3 : 1), weight: .medium))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
+                .shadow(color: .black.opacity(settings.captionBackground ? 0 : 0.9), radius: 2, x: 0, y: 1)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.72)))
+                .background(RoundedRectangle(cornerRadius: 4).fill(.black.opacity(settings.captionBackground ? 0.72 : 0)))
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, player.controlsVisible ? (fullscreen ? 96 : 44) : (fullscreen ? 30 : 12))
                 .padding(.horizontal, 16)

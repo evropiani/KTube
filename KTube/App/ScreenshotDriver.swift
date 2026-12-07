@@ -127,6 +127,9 @@ enum ScreenshotDriver {
             "related=\(player.details?.related.count ?? -1)",
             "comments=\(player.details?.commentsToken != nil)",
             "sponsor=\(player.segments.count)",
+            "endscreen=\(player.extras?.endscreen.count ?? -1)",
+            "heatmap=\(player.details?.heatmap.count ?? -1)",
+            "ambient=\(player.ambient.count)",
             "error=\(player.error ?? "-")",
         ].joined(separator: " ")
     }

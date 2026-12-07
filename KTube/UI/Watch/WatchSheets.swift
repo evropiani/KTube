@@ -38,6 +38,16 @@ struct WatchSheets: ViewModifier {
                     .environment(\.theme, theme)
                     .presentationDetents([.medium, .large])
             }
+            .sheet(isPresented: Binding(get: { ui.cardsOpen }, set: { ui.cardsOpen = $0 })) {
+                CardsSheet()
+                    .environment(\.theme, theme)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: Binding(get: { ui.tvLinkOpen }, set: { ui.tvLinkOpen = $0 })) {
+                TVLinkSheet()
+                    .environment(\.theme, theme)
+                    .presentationDetents([.medium, .large])
+            }
     }
 }
 
@@ -609,9 +619,50 @@ struct PlayerSettingsSheet: View {
                                 player.selectCaptions(track)
                             }
                         }
-                        if let track = player.captionTrack, track.languageCode != "en" {
-                            Button("Translate to English") { player.selectCaptions(track, translateTo: "en") }
+                        if let track = player.captionTrack {
+                            Menu {
+                                ForEach(Languages.common.filter { !track.languageCode.hasPrefix($0.code) }, id: \.code) { language in
+                                    Button(language.name) { player.selectCaptions(track, translateTo: language.code) }
+                                }
+                            } label: {
+                                HStack {
+                                    Label("Translate", systemImage: "character.bubble")
+                                    Spacer()
+                                    if let to = player.captionTranslation {
+                                        Text(Languages.name(to)).foregroundStyle(c.ink3)
+                                    }
+                                }
+                            }
                         }
+                    }
+                }
+                Section("Sleep timer") {
+                    Picker("Stop playing", selection: Binding(
+                        get: { sleepChoice(player.sleepTimer) },
+                        set: { player.setSleepTimer(minutes: $0 < 0 ? nil : $0) }
+                    )) {
+                        Text("Off").tag(-1)
+                        ForEach([5, 10, 15, 30, 45, 60, 90], id: \.self) { Text("In \($0) minutes").tag($0) }
+                        Text("At the end of this video").tag(0)
+                    }
+                    if case .at(let end) = player.sleepTimer {
+                        Text("Stops at \(end.formatted(date: .omitted, time: .shortened))").font(KFont.labelMedium).foregroundStyle(c.ink3)
+                    }
+                }
+                Section {
+                    if let cards = player.extras?.cards, !cards.isEmpty {
+                        Button {
+                            AppModel.shared.ui.playerSettingsOpen = false
+                            AppModel.shared.ui.cardsOpen = true
+                        } label: {
+                            Label("Cards (\(cards.count))", systemImage: "info.circle")
+                        }
+                    }
+                    Button {
+                        AppModel.shared.ui.playerSettingsOpen = false
+                        AppModel.shared.ui.tvLinkOpen = true
+                    } label: {
+                        Label("Watch on TV", systemImage: "tv")
                     }
                 }
                 Section {
@@ -639,6 +690,17 @@ struct PlayerSettingsSheet: View {
             .scrollContentBackground(.hidden)
         }
         .background(c.background)
+    }
+
+    private func sleepChoice(_ timer: PlayerModel.SleepTimer?) -> Int {
+        switch timer {
+        case .none: return -1
+        case .endOfVideo: return 0
+        case .at(let end):
+            // The choice it was set with, near enough.
+            let left = Int((end.timeIntervalSinceNow / 60).rounded(.up))
+            return [5, 10, 15, 30, 45, 60, 90].first { $0 >= left } ?? 90
+        }
     }
 
     private func choice(_ title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {

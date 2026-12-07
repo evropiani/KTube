@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import CoreImage
 import MediaPlayer
 import Observation
 import SwiftUI
@@ -46,11 +47,23 @@ final class PlayerModel {
     /** Pressing and holding plays at twice the speed, as in YouTube. */
     private(set) var boosted = false
     private(set) var quality: VideoQuality = .auto
+    /** Videos picked with "Play next" and "Add to queue": they play before anything else. */
+    private(set) var userQueue: [VideoItem] = []
+    /** The video's end screen and info cards. */
+    private(set) var extras: WatchExtras?
+    /** An info card that just came up, shown over the video for a few seconds. */
+    private(set) var cardTeaser: InfoCard?
+    /** When playback stops by itself. */
+    private(set) var sleepTimer: SleepTimer?
+    /** The glow around the picture (ambient mode): the colours of its top and bottom. */
+    private(set) var ambient: [Color] = []
     /** The audio languages of a dubbed video, and the one playing. */
     private(set) var audioChoices: [AudioChoice] = []
     private(set) var audioChoice: String?
     private(set) var captionTracks: [CaptionTrack] = []
     private(set) var captionTrack: CaptionTrack?
+    /** The language the captions are machine-translated into, if they are. */
+    private(set) var captionTranslation: String?
     private(set) var cue: CaptionCue?
     private(set) var segments: [SponsorSegment] = []
     private(set) var queue: PlaylistQueue?
@@ -85,6 +98,12 @@ final class PlayerModel {
     @ObservationIgnored private var played: [String] = []
     @ObservationIgnored private var deviceTurnedLandscape = false
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
+    @ObservationIgnored private var shownCards: Set<String> = []
+    @ObservationIgnored private var teaserTask: Task<Void, Never>?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    @ObservationIgnored private var videoOutput: AVPlayerItemVideoOutput?
+    @ObservationIgnored private var ambientTask: Task<Void, Never>?
+    @ObservationIgnored private let ciContext = CIContext(options: [.workingColorSpace: NSNull()])
 
     init(model: AppModel) {
         self.model = model
@@ -126,8 +145,13 @@ final class PlayerModel {
         cue = nil
         captionTracks = []
         captionTrack = nil
+        captionTranslation = nil
         audioChoices = []
         audioChoice = nil
+        extras = nil
+        cardTeaser = nil
+        shownCards = []
+        ambient = []
         loopRange = nil
         retried = false
         plainHLS = false
@@ -145,6 +169,8 @@ final class PlayerModel {
         loadTask = Task { await load(item, playlistId: playlistId, startAt: startAt) }
         detailsTask = Task { await loadDetails(item.id, playlistId: playlistId) }
         Task { await loadSponsorSegments(item.id) }
+        Task { await loadExtras(item.id) }
+        userQueue.removeAll { $0.id == item.id }
     }
 
     private func load(_ item: VideoItem, playlistId: String?, startAt: Double?) async {
@@ -250,6 +276,7 @@ final class PlayerModel {
 
     private func start(_ item: AVPlayerItem, at position: Double?) {
         observe(item)
+        startAmbient(item)
         player.replaceCurrentItem(with: item)
         if let position, position > 1 {
             let target = CMTime(seconds: position, preferredTimescale: 600)
@@ -419,6 +446,7 @@ final class PlayerModel {
 
     func selectCaptions(_ track: CaptionTrack?, translateTo: String? = nil) {
         captionTrack = track
+        captionTranslation = track == nil ? nil : translateTo
         cues = []
         cue = nil
         guard let track else {
@@ -440,6 +468,7 @@ final class PlayerModel {
     // ------------------------------------------------------------- queue --
 
     var nextVideo: VideoItem? {
+        if let queued = userQueue.first { return queued }
         if let queue, let index = queue.videos.firstIndex(where: { $0.id == video?.id }) {
             if shuffle {
                 let remaining = queue.videos.filter { !played.contains($0.id) }
@@ -472,8 +501,169 @@ final class PlayerModel {
 
     func playNext() {
         guard let next = nextVideo else { return }
+        if userQueue.first?.id == next.id {
+            // Picked by hand: it plays on its own, and the playlist it came from (if any) carries on after.
+            play(next, playlistId: queue?.id)
+            return
+        }
         let list = queue.flatMap { q in q.videos.contains { $0.id == next.id } ? q.id : nil }
         play(next, playlistId: list)
+    }
+
+    // -------------------------------------------------------------- queue --
+
+    /** Plays [video] right after the one playing (or now, if nothing is). */
+    func playNextInQueue(_ video: VideoItem) {
+        guard self.video != nil else { return play(video) }
+        userQueue.removeAll { $0.id == video.id }
+        userQueue.insert(video, at: 0)
+        model.messages.show("Plays next: \(video.title)")
+    }
+
+    /** Puts [video] at the end of the queue (or plays it now, if nothing is playing). */
+    func addToQueue(_ video: VideoItem) {
+        guard self.video != nil else { return play(video) }
+        guard !userQueue.contains(where: { $0.id == video.id }) else {
+            model.messages.show("It's in the queue already.")
+            return
+        }
+        userQueue.append(video)
+        model.messages.show("Added to the queue (\(userQueue.count)).")
+    }
+
+    func removeFromQueue(_ id: String) {
+        userQueue.removeAll { $0.id == id }
+    }
+
+    func moveInQueue(from source: IndexSet, to destination: Int) {
+        userQueue.move(fromOffsets: source, toOffset: destination)
+    }
+
+    func clearQueue() {
+        userQueue.removeAll()
+    }
+
+    // --------------------------------------------------------- sleep timer --
+
+    enum SleepTimer: Equatable {
+        case at(Date)
+        case endOfVideo
+    }
+
+    /** Stops playback after [minutes] (0: at the end of this video; nil: no timer). */
+    func setSleepTimer(minutes: Int?) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        guard let minutes else {
+            sleepTimer = nil
+            return
+        }
+        if minutes == 0 {
+            sleepTimer = .endOfVideo
+            return
+        }
+        let end = Date().addingTimeInterval(TimeInterval(minutes * 60))
+        sleepTimer = .at(end)
+        sleepTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            sleepTimer = nil
+            pause()
+            model.messages.show("Sleep timer: playback stopped.")
+        }
+    }
+
+    // ------------------------------------------------- end screens and cards --
+
+    private func loadExtras(_ id: String) async {
+        guard let result = try? await model.api.watchExtras(id), video?.id == id else { return }
+        extras = result
+    }
+
+    /** The end-screen tiles on show at this point of the video. */
+    var activeEndscreen: [EndscreenElement] {
+        guard let extras, !extras.endscreen.isEmpty, duration > 0 else { return [] }
+        return extras.endscreen.filter { time >= $0.start && time <= $0.end }
+    }
+
+    /** Opens what an end-screen tile or an info card points to. */
+    func open(_ target: ExtraTarget) {
+        switch target {
+        case .video(let id):
+            play(VideoItem(id: id, title: ""))
+        case .playlist(let id, let first):
+            if let first {
+                play(VideoItem(id: first, title: ""), playlistId: id)
+            } else {
+                minimize()
+                model.open(.playlist(id))
+            }
+        case .channel(let id):
+            minimize()
+            model.openChannel(id)
+        case .link(let url):
+            UIApplication.shared.open(url)
+        }
+    }
+
+    private func checkCards(at seconds: Double) {
+        guard let cards = extras?.cards, !cards.isEmpty else { return }
+        for card in cards where !shownCards.contains(card.id) && seconds >= card.start && seconds < card.start + 2 {
+            shownCards.insert(card.id)
+            withAnimation(.easeOut(duration: 0.25)) { cardTeaser = card }
+            teaserTask?.cancel()
+            teaserTask = Task {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeIn(duration: 0.25)) { cardTeaser = nil }
+            }
+        }
+    }
+
+    func dismissCardTeaser() {
+        teaserTask?.cancel()
+        cardTeaser = nil
+    }
+
+    // -------------------------------------------------------- ambient mode --
+
+    /** Samples the picture now and then for the glow around it, while the page shows it. */
+    private func startAmbient(_ item: AVPlayerItem) {
+        ambientTask?.cancel()
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        item.add(output)
+        videoOutput = output
+        ambientTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.sampleAmbient()
+            }
+        }
+    }
+
+    private func sampleAmbient() {
+        guard model.settings.settings.ambientMode, presentation == .expanded, !fullscreen, isPlaying,
+              let output = videoOutput, let item = player.currentItem, item.outputs.contains(output) else { return }
+        let now = item.currentTime()
+        guard output.hasNewPixelBuffer(forItemTime: now),
+              let buffer = output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: nil) else { return }
+        let image = CIImage(cvPixelBuffer: buffer)
+        let extent = image.extent
+        let top = CGRect(x: extent.minX, y: extent.midY, width: extent.width, height: extent.height / 2)
+        let bottom = CGRect(x: extent.minX, y: extent.minY, width: extent.width, height: extent.height / 2)
+        // Core Image's y goes up: the top half of the picture is the upper rectangle.
+        let colors = [top, bottom].compactMap { averageColor(image, in: $0) }
+        guard colors.count == 2 else { return }
+        withAnimation(.easeInOut(duration: 1.2)) { ambient = colors }
+    }
+
+    private func averageColor(_ image: CIImage, in rect: CGRect) -> Color? {
+        guard let filter = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: image, kCIInputExtentKey: CIVector(cgRect: rect)]),
+              let output = filter.outputImage else { return nil }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        ciContext.render(output, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+        return Color(red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255, blue: Double(pixel[2]) / 255)
     }
 
     func playPrevious() {
@@ -495,6 +685,13 @@ final class PlayerModel {
 
     private func finished() {
         recordHistory(force: true, completed: true)
+        if sleepTimer == .endOfVideo {
+            sleepTimer = nil
+            ended = true
+            showControls(autoHide: false)
+            model.messages.show("Sleep timer: playback stopped.")
+            return
+        }
         if loop {
             seek(to: 0)
             player.play()
@@ -502,7 +699,7 @@ final class PlayerModel {
         }
         ended = true
         showControls(autoHide: false)
-        let continuesPlaylist = queue != nil && nextVideo.map { n in queue!.videos.contains { $0.id == n.id } } == true
+        let continuesPlaylist = !userQueue.isEmpty || (queue != nil && nextVideo.map { n in queue!.videos.contains { $0.id == n.id } } == true)
         guard continuesPlaylist || model.settings.settings.autoplay, nextVideo != nil else { return }
         if continuesPlaylist || pipActive || UIApplication.shared.applicationState != .active {
             playNext()
@@ -749,6 +946,7 @@ final class PlayerModel {
             seek(to: loopRange.lowerBound)
         }
         skipSponsors(at: seconds)
+        checkCards(at: seconds)
         if !cues.isEmpty {
             let next = WebVTT.cue(in: cues, at: seconds)
             if next != cue { cue = next }

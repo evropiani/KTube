@@ -261,6 +261,15 @@ private struct PlaybackSettings: View {
             Picker("Language", selection: setting(\.captionLanguage)) {
                 ForEach(Languages.common, id: \.code) { Text($0.name).tag($0.code) }
             }
+            Picker("Size", selection: setting(\.captionSize)) {
+                ForEach(CaptionSize.allCases) { Text($0.label).tag($0) }
+            }
+            Toggle("Dark box behind the text", isOn: setting(\.captionBackground))
+        }
+        Section {
+            Toggle("Ambient mode", isOn: setting(\.ambientMode))
+        } footer: {
+            Footnote(text: "In the dark theme, the colours of the picture glow softly around the player.")
         }
         Section {
             Toggle("Go on to the next Short", isOn: setting(\.shortsAutoScroll))

@@ -35,6 +35,8 @@ public actor InnerTube {
     private var bootstrapped = false
     /** The visitor id playback uses: never the signed-in browser's, so watching isn't tied to it. */
     private var playbackVisitor: String?
+    /** youtube.com's player version stamp, which its own player requests carry. */
+    var signatureTimestamp: Int?
     /** The client whose streams YouTube last handed over, and when: its next answers needn't be checked. */
     private var trustedStreams: (client: String, at: Date)?
 
@@ -123,6 +125,7 @@ public actor InnerTube {
         absorbCookies(response)
         let config = YtConfig(html: html)
         if let v = config.clientVersion { session.clientVersion = v }
+        if let sts = config.signatureTimestamp { signatureTimestamp = sts }
         if let v = config.visitorData {
             session.visitorData = v
         } else if session.visitorData == nil {
@@ -510,6 +513,8 @@ public struct YtConfig {
     public var delegatedSessionId: String?
     public var sessionIndex: String?
     public var loggedIn: Bool?
+    /** The page's player version stamp ("STS"). */
+    public var signatureTimestamp: Int?
 
     public init(html: String) {
         func value(_ key: String) -> String? {
@@ -520,6 +525,9 @@ public struct YtConfig {
             return found.isEmpty ? nil : found
         }
         clientVersion = value("INNERTUBE_CLIENT_VERSION")
+        if let range = html.range(of: #""STS":(\d+)"#, options: .regularExpression) {
+            signatureTimestamp = Int(html[range].dropFirst(6))
+        }
         // Kept as the page has it (percent-encoded), since that's how the page sends it.
         visitorData = value("VISITOR_DATA")
         sessionIndex = value("SESSION_INDEX")

@@ -211,6 +211,12 @@ struct SeekBar: View {
             let width = proxy.size.width
             let barHeight: CGFloat = scrubbing != nil ? 6 : 3
             ZStack(alignment: .leading) {
+                if scrubbing != nil, let heat = player.details?.heatmap, !heat.isEmpty {
+                    // "Most replayed", over the bar while scrubbing, as in YouTube.
+                    HeatmapGraph(points: heat, duration: duration)
+                        .frame(height: 30)
+                        .offset(y: -22)
+                }
                 Capsule().fill(.white.opacity(0.28)).frame(height: barHeight)
                 Capsule().fill(.white.opacity(0.45))
                     .frame(width: width * CGFloat(min(1, player.buffered / duration)), height: barHeight)

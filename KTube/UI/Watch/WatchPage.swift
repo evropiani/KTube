@@ -10,13 +10,22 @@ struct WatchPage: View {
 
     var body: some View {
         let c = theme.colors
-        VStack(spacing: 0) {
-            // The video is drawn over this space by the overlay.
-            Color.black.frame(height: topInset + videoHeight)
-            WatchDetails()
-                .background(c.background)
+        let glow = c.dark && theme.settings.ambientMode
+        ZStack(alignment: .top) {
+            if glow {
+                // Ambient mode: the picture's colours glow behind it and the top of the page.
+                AmbientGlow()
+                    .frame(height: topInset + videoHeight + 240)
+            }
+            VStack(spacing: 0) {
+                // The video is drawn over this space by the overlay.
+                (glow ? Color.clear : Color.black).frame(height: topInset + videoHeight)
+                WatchDetails()
+                    .background(glow ? Color.clear : c.background)
+            }
         }
         .background(c.background)
+        .animation(.easeInOut(duration: 1), value: AppModel.shared.player.ambient)
     }
 }
 
@@ -26,6 +35,7 @@ struct WatchDetails: View {
     @State private var relatedToken: String?
     @State private var loadingMore = false
     @State private var detailsId: String?
+    @State private var chat = LiveChatModel()
 
     var body: some View {
         let model = AppModel.shared
@@ -38,8 +48,20 @@ struct WatchDetails: View {
                         TitleBlock(video: video)
                         ChannelBlock(video: video)
                         ActionsRow(video: video)
+                        if !player.userQueue.isEmpty {
+                            QueueSection()
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                        }
                         if let queue = player.queue {
                             QueuePanel(queue: queue)
+                        }
+                        if let details = player.details, details.id == video.id, let token = details.liveChatToken {
+                            LiveChatPanel(chat: chat, replay: details.liveChatIsReplay)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .task(id: video.id) { chat.start(videoId: video.id, token: token, replay: details.liveChatIsReplay) }
+                                .onDisappear { chat.stop() }
                         }
                         CommentsTeaser()
                         if player.details == nil && player.error == nil {

@@ -196,6 +196,11 @@ public struct VideoDetails: Sendable {
     public var chapters: [Chapter]
     /** When opened in a playlist: its title and videos, with the current one marked. */
     public var playlist: PlaylistQueue?
+    /** "Most replayed": how often each stretch of the video is watched again. */
+    public var heatmap: [HeatPoint] = []
+    /** For live streams: the token of the live chat (or its replay). */
+    public var liveChatToken: String?
+    public var liveChatIsReplay = false
 
     public init(id: String, title: String, viewsText: String? = nil, shortViewsText: String? = nil, dateText: String? = nil, relativeDateText: String? = nil, description: String = "", channel: ChannelItem? = nil, likesText: String? = nil, likeStatus: LikeStatus? = nil, isSubscribed: Bool? = nil, related: [FeedItem] = [], relatedContinuation: String? = nil, commentsToken: String? = nil, commentsCountText: String? = nil, chapters: [Chapter] = [], playlist: PlaylistQueue? = nil) {
         self.id = id

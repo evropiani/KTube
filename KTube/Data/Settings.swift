@@ -21,6 +21,20 @@ enum VideoQuality: Int, Codable, CaseIterable, Identifiable {
     static var fixed: [VideoQuality] { allCases.filter { $0 != .auto } }
 }
 
+enum CaptionSize: String, Codable, CaseIterable, Identifiable {
+    case small, medium, large, huge
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+    var points: CGFloat {
+        switch self {
+        case .small: return 13
+        case .medium: return 16
+        case .large: return 20
+        case .huge: return 26
+        }
+    }
+}
+
 /** Every setting, saved as one JSON object; keys added later fall back to their defaults. */
 struct Settings: Codable, Equatable {
     // Appearance
@@ -44,6 +58,10 @@ struct Settings: Codable, Equatable {
     var captionLanguage = "en"
     var doubleTapSeconds = 10
     var normalizeVolume = false
+    /** The picture's colours glow around it, in the dark theme. */
+    var ambientMode = true
+    var captionSize: CaptionSize = .medium
+    var captionBackground = true
     /** Dubbed videos: "original", or a language code whose dub plays instead. */
     var audioLanguage = "original"
     // Shorts

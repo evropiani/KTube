@@ -65,6 +65,55 @@ final class LiveTests: XCTestCase {
         XCTAssertTrue(found)
     }
 
+    func testWatchExtras() async throws {
+        let extras = try await api.watchExtras("dQw4w9WgXcQ")
+        print("endscreen", extras.endscreen.map { "\($0.style.rawValue) \($0.title.prefix(20)) \($0.start)-\($0.end)" }, "cards", extras.cards.count)
+        XCTAssertFalse(extras.endscreen.isEmpty)
+        let details = try await api.next(videoId: "dQw4w9WgXcQ")
+        print("heatmap", details.heatmap.count, details.heatmap.prefix(2))
+        XCTAssertGreaterThan(details.heatmap.count, 10)
+    }
+
+    func testSearchFilters() async throws {
+        for filter in [SearchFilter(live: true), SearchFilter(uploadDate: .today), SearchFilter(sort: .uploadDate), SearchFilter(kind: .channel)] {
+            do {
+                let page = try await api.search("live news", filter: filter)
+                print("filter", filter.params ?? "-", page.items.count)
+                XCTAssertFalse(page.items.isEmpty)
+            } catch {
+                print("filter", filter.params ?? "-", "failed", error)
+                XCTFail("\(filter.params ?? "-"): \(error)")
+            }
+        }
+    }
+
+    func testLiveChat() async throws {
+        let results = try await api.search("live news")
+        var checked = 0
+        for item in results.items.prefix(12) {
+            guard case .video(let video) = item, video.isLive else { continue }
+            let details = try await api.next(videoId: video.id)
+            print("live candidate", video.id, details.liveChatToken != nil)
+            guard let token = details.liveChatToken else { continue }
+            let page = try await api.liveChat(token)
+            print("chat", video.id, page.messages.count, page.messages.prefix(2).map { "\($0.author): \($0.text.prefix(30))" }, page.continuation != nil, page.wait)
+            XCTAssertNotNil(page.continuation)
+            checked += 1
+            break
+        }
+        print("live chats checked", checked)
+    }
+
+    func testTVLinkBadCode() async throws {
+        do {
+            _ = try await TVLink().pair(code: "1234 5678 9012")
+            XCTFail("a made-up code paired")
+        } catch {
+            print("tv link bad code:", error)
+            XCTAssertEqual(error as? TVLinkError, .badCode)
+        }
+    }
+
     func testShorts() async throws {
         let page = try await api.shorts()
         print("shorts", page.videos.count, page.videos.prefix(3).map(\.id), page.continuation != nil)

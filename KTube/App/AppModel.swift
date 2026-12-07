@@ -62,6 +62,10 @@ final class UIState {
     var downloadVideo: VideoItem?
     var clipOpen = false
     var playerSettingsOpen = false
+    /** The video's info cards. */
+    var cardsOpen = false
+    /** "Link with TV code". */
+    var tvLinkOpen = false
     var shareItem: ShareItem?
     /** The Shorts player opened from a feed, over everything. */
     var shortsViewer: ShortsLaunch?
