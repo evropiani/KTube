@@ -4,6 +4,9 @@ import FoundationNetworking
 #endif
 
 public enum InnerTubeError: Error, LocalizedError, Equatable {
+    /** What's shown when YouTube asks whether the network is a bot. */
+    public static let botCheck = "YouTube wants to make sure this network isn't a bot. Try again in a moment, or switch between Wi-Fi and mobile data."
+
     case http(Int)
     case unplayable(String)
     case notSignedIn
@@ -226,9 +229,15 @@ public actor InnerTube {
                 lastError = error
             }
         }
-        // A bot check is tied to the visitor id: the next try gets a fresh one.
-        if (firstError ?? lastError).localizedDescription.lowercased().contains("bot") { playbackVisitor = nil }
-        throw firstError ?? lastError
+        let error = firstError ?? lastError
+        if error.localizedDescription.lowercased().contains("not a bot") {
+            // A bot check is tied to the visitor id and the network: the next try gets a fresh id.
+            // Signing in wouldn't help, since playback never uses the account, so don't suggest it.
+            playbackVisitor = nil
+            if !session.isSignedIn { bootstrapped = false }
+            throw InnerTubeError.unplayable(InnerTubeError.botCheck)
+        }
+        throw error
     }
 
     // ------------------------------------------------------------ watch --
