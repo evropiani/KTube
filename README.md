@@ -44,6 +44,11 @@ and you can download them or save clips.
 Download `KTube.ipa` from the latest release and sideload it with Sideloadly,
 AltStore or SideStore. Step by step: [docs/INSTALL.md](docs/INSTALL.md).
 
+## Open YouTube links in KTube
+
+A small Shortcut adds **Open in KTube** to the Share menu of the YouTube app,
+Safari and other apps: [docs/OPEN-IN-KTUBE.md](docs/OPEN-IN-KTUBE.md).
+
 ## Signing in, and the risk to your account
 
 KTube's sign-in is Google's own web page in a web view that is Safari in
