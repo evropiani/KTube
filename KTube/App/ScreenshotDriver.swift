@@ -1,0 +1,136 @@
+#if DEBUG
+import Foundation
+import SwiftUI
+import UIKit
+
+/**
+ * For CI's simulator check only (Debug builds). With KTUBE_SCREEN set in the
+ * environment, KTube opens that screen, waits for it to load, and drops a
+ * marker file in Documents with what it found, so the script knows when to
+ * take the picture and whether playback worked. Release builds leave this out.
+ */
+@MainActor
+enum ScreenshotDriver {
+    static let testVideo = VideoItem(id: "aqz-KE-bpKQ", title: "")
+
+    static func start() {
+        let env = ProcessInfo.processInfo.environment
+        guard let screen = env["KTUBE_SCREEN"], !screen.isEmpty else { return }
+        Task { @MainActor in
+            let model = AppModel.shared
+            let look: ThemeMode = env["KTUBE_LOOK"] == "light" ? .light : .dark
+            if model.settings.settings.theme != look { model.settings.update { $0.theme = look } }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            var note = "ok"
+            switch screen {
+            case "home":
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                note = await probe()
+            case "search":
+                model.ui.select(.search)
+                model.submitSearch("lofi hip hop")
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            case "subscriptions":
+                model.ui.select(.subscriptions)
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+            case "library":
+                model.ui.select(.library)
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            case "downloads":
+                model.ui.select(.downloads)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            case "settings":
+                model.ui.select(.library)
+                model.ui.push(.settings)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            case "channel":
+                model.open(.channel("UCSMOQeBJ2RAnuFungnQOxLg"))
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            default:
+                // The player, in one shape or another.
+                model.play(testVideo)
+                note = await waitForPlayback()
+                let player = model.player
+                switch screen {
+                case "controls":
+                    player.pause()
+                    player.showControls(autoHide: false)
+                case "fullscreen":
+                    player.enterFullscreen()
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    player.showControls(autoHide: false)
+                case "mini":
+                    player.minimize()
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                case "comments":
+                    model.ui.commentsOpen = true
+                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                case "description":
+                    model.ui.descriptionOpen = true
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                case "download":
+                    model.ui.downloadVideo = player.video
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                case "clip":
+                    model.ui.clipOpen = true
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                default:
+                    player.controlsVisible = false
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                }
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            mark(screen, note)
+        }
+    }
+
+    /** Waits until the test video plays (or fails), and says how it went. */
+    private static func waitForPlayback() async -> String {
+        let player = AppModel.shared.player
+        for _ in 0..<120 {
+            if player.error != nil || (player.isPlaying && player.time > 2) { break }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        // Let the details below the video load too.
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        return [
+            "playing=\(player.isPlaying)",
+            "time=\(Int(player.time))",
+            "duration=\(Int(player.duration))",
+            "aspect=\(String(format: "%.2f", Double(player.videoAspect)))",
+            "hls=\(player.stream?.hlsURL != nil)",
+            "client=\(player.stream?.client.name ?? "-")",
+            "formats=\(player.stream?.formats.count ?? 0)",
+            "related=\(player.details?.related.count ?? -1)",
+            "comments=\(player.details?.commentsToken != nil)",
+            "sponsor=\(player.segments.count)",
+            "error=\(player.error ?? "-")",
+        ].joined(separator: " ")
+    }
+
+    /** Asks YouTube for a few things directly, to show in the CI log. */
+    private static func probe() async -> String {
+        let api = AppModel.shared.api
+        var parts: [String] = []
+        do {
+            let results = try await api.search("music")
+            parts.append("search=\(results.items.count)")
+        } catch {
+            parts.append("search-error=\(error.localizedDescription)")
+        }
+        do {
+            let info = try await api.player(testVideo.id)
+            parts.append("player=\(info.status) hls=\(info.hlsURL != nil) client=\(info.client.name)")
+        } catch {
+            parts.append("player-error=\(error.localizedDescription)")
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private static func mark(_ screen: String, _ note: String) {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try? note.write(to: docs.appendingPathComponent("ktube-ready-\(screen)"), atomically: true, encoding: .utf8)
+    }
+}
+#endif

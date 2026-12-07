@@ -202,6 +202,8 @@ struct LensTabBar: View {
                         .frame(height: 24)
                     Text(tab.label)
                         .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 .foregroundStyle(lensed || tab == current ? c.accent : c.ink)
                 .frame(width: slot, height: Self.height)

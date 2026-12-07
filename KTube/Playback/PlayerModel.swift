@@ -747,11 +747,20 @@ final class PlayerModel {
     private func enteredBackground() {
         recordHistory(force: true)
         guard video != nil, !pipActive else { return }
-        if model.settings.settings.backgroundPlay {
-            // Keep the sound going: a player with no picture to draw isn't paused by iOS.
-            layer?.player = nil
-        } else {
+        guard model.settings.settings.backgroundPlay else {
             player.pause()
+            return
+        }
+        let wasPlaying = player.timeControlStatus != .paused
+        // Picture in Picture may be starting on its own; give it a moment. If it
+        // didn't, keep the sound going: a player with no picture to draw isn't
+        // paused by iOS.
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !pipActive, pip?.isPictureInPictureActive != true,
+                  UIApplication.shared.applicationState == .background else { return }
+            layer?.player = nil
+            if wasPlaying { player.play() }
         }
     }
 
