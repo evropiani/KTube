@@ -61,18 +61,24 @@ struct MainUI: View {
                         .accessibilityHidden(!shown)
                 }
             }
-            // Pages end where the bar (or the mini player over it) begins: nothing
-            // scrolls on behind them. Shorts keep their video under the bar.
+            // Pages end where the bar (or the mini player over it) begins, and start
+            // below the status bar: nothing scrolls on behind either. Shorts keep
+            // their video full screen.
             .mask {
-                GeometryReader { geo in
-                    let cut = ui.onShorts ? 0 : barTop.map { max(0, geo.frame(in: .global).maxY - $0) } ?? 0
-                    VStack(spacing: 0) {
-                        Color.black
-                        Color.clear.frame(height: cut)
+                GeometryReader { outer in
+                    let top = ui.onShorts ? 0 : outer.safeAreaInsets.top
+                    GeometryReader { geo in
+                        let cut = ui.onShorts ? 0 : barTop.map { max(0, geo.frame(in: .global).maxY - $0) } ?? 0
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: top)
+                            Color.black
+                            Color.clear.frame(height: cut)
+                        }
                     }
+                    .ignoresSafeArea()
                 }
-                .ignoresSafeArea()
             }
+            .modifier(NoScrollEdgeFade())
             .background(theme.colors.background.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !keyboardOpen || ui.tab == .search {
@@ -213,6 +219,37 @@ private struct BottomChrome: View {
     }
 }
 
+/**
+ * A page's title bar in the page's own colour, so the list ends below it
+ * instead of scrolling on, blurred, behind the title and the back button.
+ */
+private struct SolidNavigationBar: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .toolbarBackground(theme.colors.background, for: .navigationBar)
+                .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+        } else {
+            content
+                .toolbarBackground(theme.colors.background, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+        }
+    }
+}
+
+/** No soft fade at the ends of the lists: they stop at the bars instead. */
+private struct NoScrollEdgeFade: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .all)
+        } else {
+            content
+        }
+    }
+}
+
 /** One tab: its start page and the pages opened from it. */
 private struct TabStack: View {
     let tab: MainTab
@@ -221,7 +258,8 @@ private struct TabStack: View {
         let ui = AppModel.shared.ui
         NavigationStack(path: Binding(get: { ui.path(for: tab) }, set: { ui.setPath($0, for: tab) })) {
             TabRoot(tab: tab)
-                .navigationDestination(for: Route.self) { RouteView(route: $0) }
+                .modifier(SolidNavigationBar())
+                .navigationDestination(for: Route.self) { RouteView(route: $0).modifier(SolidNavigationBar()) }
         }
     }
 }
