@@ -1,0 +1,1 @@
+playing=true time=13 duration=213 aspect=1.78 hls=true rewritten=true size=1280x720 bitrate=1248k client=VISIONOS formats=27 related=20 comments=true sponsor=0 endscreen=4 heatmap=100 ambient=2 error=-
