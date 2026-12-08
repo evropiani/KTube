@@ -332,11 +332,15 @@ struct LikeAnimationGallery: View {
                         .foregroundStyle(.white.opacity(0.7))
                     HStack(spacing: 0) {
                         ForEach(Self.moments, id: \.self) { t in
-                            LikeBurstView(burst: LikeBurst(style: style, point: .zero, reduced: false), t: t)
-                                .scaleEffect(0.42)
-                                .offset(y: style == .risingHearts ? 50 : 0)
+                            // In an overlay, so the animation's own size never widens the cell.
+                            Color.clear
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 130)
+                                .overlay {
+                                    LikeBurstView(burst: LikeBurst(style: style, point: .zero, reduced: false), t: t)
+                                        .scaleEffect(0.42)
+                                        .offset(y: style == .risingHearts ? 50 : 0)
+                                }
                                 .clipped()
                         }
                     }
