@@ -108,6 +108,9 @@ struct MainUI: View {
             .overlay(alignment: .bottom) {
                 if !keyboardOpen || ui.tab == .search {
                     BottomChrome(typing: keyboardOpen, miniShown: player.presentation != .hidden && !keyboardOpen && !ui.onShorts)
+                        // Clear screen on the Shorts tab: the bar fades out with the
+                        // Short's buttons. It stays in place, so the Shorts keep their room.
+                        .shortsChrome(hidden: ui.onShorts && ui.shortsViewer == nil && model.shorts.chromeHidden)
                 }
             }
             .accessibilityHidden(player.presentation == .expanded)

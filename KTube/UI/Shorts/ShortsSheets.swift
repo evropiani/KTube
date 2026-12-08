@@ -49,6 +49,22 @@ private struct ShortsMenuSheet: View {
             SheetHeader(title: "Short", subtitle: video?.channelName)
             List {
                 Section {
+                    if shorts.clearScreen {
+                        row("Show buttons", icon: "eye", detail: "Leave clear screen") {
+                            model.ui.shortsSheet = nil
+                            shorts.setClearScreen(false)
+                        }
+                    } else {
+                        row("Clear screen", icon: "eye.slash", detail: "Only the video, until you pause") {
+                            model.ui.shortsSheet = nil
+                            // Once the menu is down, so the fade is seen; a paused Short plays on.
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                if shorts.paused { shorts.togglePause() }
+                                shorts.setClearScreen(true)
+                            }
+                        }
+                    }
                     row("Description", icon: "text.alignleft") { open(.description) }
                     if reel?.soundToken != nil {
                         row(reel?.soundTitle ?? "Sound", icon: "music.note", detail: "Shorts with this sound") { open(.sound) }

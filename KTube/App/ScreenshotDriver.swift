@@ -39,6 +39,12 @@ enum ScreenshotDriver {
             case "shorts":
                 model.ui.select(.shorts)
                 note = await waitForShorts(model.shorts)
+            case "shortsclear":
+                // Clear screen from the Shorts menu: only the video, the tab bar gone too.
+                model.ui.select(.shorts)
+                note = await waitForShorts(model.shorts)
+                model.shorts.setClearScreen(true)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             case "shortsviewer":
                 // A Short opened from a feed: the viewer, over everything. It starts on
                 // the test video, the one this runner is let play, so the Shorts

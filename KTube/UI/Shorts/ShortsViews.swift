@@ -41,6 +41,7 @@ struct ShortsScreen: View {
             }
             .accessibilityLabel("Search")
             .padding(.trailing, 8)
+            .shortsChrome(hidden: shorts.chromeHidden)
         }
         .toolbar(.hidden, for: .navigationBar)
         // Shorts tapped again while on it: new Shorts, from the top.
@@ -89,6 +90,7 @@ struct ShortsViewer: View {
             }
             .accessibilityLabel("Close Shorts")
             .padding(.leading, 6)
+            .shortsChrome(hidden: shorts.chromeHidden)
         }
         .gesture(
             // A swipe from the left edge closes, as in YouTube.
@@ -332,6 +334,7 @@ private struct ShortPage: View {
         let shown = shorts.video(id) ?? video
         let error = shorts.errors[id]
         let framed = shorts.frames.contains(id)
+        let hidden = shorts.chromeHidden
         ZStack {
             // The picture: the thumbnail until the video's first frame is there.
             // In an overlay, so its own size never stretches the page.
@@ -380,6 +383,18 @@ private struct ShortPage: View {
                 ShortError(message: error) { shorts.retry(id) }
                     .padding(.horizontal, 36)
             }
+            // The shadow behind the title and the buttons, so they read on any
+            // picture. It's darkest at the progress line and runs on down under the
+            // tab bar, so it has no edge of its own.
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 274)
+                Color.black.opacity(0.55)
+                    .frame(height: bottomInset)
+            }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .allowsHitTesting(false)
+            .shortsChrome(hidden: hidden)
             if isCurrent, let cue = shorts.cue, !cue.text.isEmpty {
                 // Captions, above the channel and title, as in YouTube.
                 Text(cue.text)
@@ -397,6 +412,7 @@ private struct ShortPage: View {
             }
             ShortOverlay(video: shown, details: shorts.details[id], reel: shorts.reels[id], shorts: shorts, openChannel: openChannel)
                 .padding(.bottom, bottomInset + 14)
+                .shortsChrome(hidden: hidden)
             if shorts.hidden.contains(id) {
                 // "Not interested": the Short is gone, with a word on why.
                 Color.black
@@ -417,6 +433,7 @@ private struct ShortPage: View {
             if isCurrent, shorts.duration > 0 {
                 ShortProgress(shorts: shorts)
                     .padding(.bottom, bottomInset)
+                    .shortsChrome(hidden: hidden)
             }
         }
         .animation(.easeOut(duration: 0.18), value: shorts.paused)
@@ -534,11 +551,6 @@ private struct ShortOverlay: View {
             }
             .padding(.horizontal, 14)
             .shadow(color: .black.opacity(0.35), radius: 3)
-        }
-        .background(alignment: .bottom) {
-            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 260)
-                .allowsHitTesting(false)
         }
     }
 }
@@ -718,6 +730,29 @@ private struct ShortsLayerView: UIViewRepresentable {
     static func dismantleUIView(_ view: LayerView, coordinator: ()) {
         view.observation = nil
         view.playerLayer.player = nil
+    }
+}
+
+/**
+ * What clear screen takes away (the buttons, the title, the shadow, the
+ * progress line, the tab bar): fades out quickly while it's hidden and lets
+ * taps through to the video, and fades back in on a pause.
+ */
+struct ShortsChromeFade: ViewModifier {
+    let hidden: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(hidden ? 0 : 1)
+            .animation(.easeInOut(duration: 0.25), value: hidden)
+            .allowsHitTesting(!hidden)
+            .accessibilityHidden(hidden)
+    }
+}
+
+extension View {
+    func shortsChrome(hidden: Bool) -> some View {
+        modifier(ShortsChromeFade(hidden: hidden))
     }
 }
 

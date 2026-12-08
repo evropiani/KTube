@@ -56,6 +56,13 @@ final class ShortsModel {
     private(set) var scrollRequest: ScrollRequest?
     /** Shorts taken out with "Not interested". */
     private(set) var hidden: Set<String> = []
+    /**
+     * Clear screen, from the menu: only the video while it plays, for every
+     * Short that follows, until it's turned off. A pause brings everything back.
+     */
+    private(set) var clearScreen = false
+    /** What clear screen takes away is away now: it's on and the Short plays. */
+    var chromeHidden: Bool { clearScreen && !paused }
 
     struct ScrollRequest: Equatable {
         let id: String
@@ -493,6 +500,10 @@ final class ShortsModel {
         paused.toggle()
         if paused { player.pause() } else { player.playImmediately(atRate: boosted ? 2 : Float(speed)) }
         Haptics.tap()
+    }
+
+    func setClearScreen(_ on: Bool) {
+        clearScreen = on
     }
 
     func boost(_ on: Bool) {
