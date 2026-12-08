@@ -326,7 +326,18 @@ private struct ShortPage: View {
     let topInset: CGFloat
     let bottomInset: CGFloat
     let openChannel: (String) -> Void
+    @Environment(\.theme) private var theme
     @State private var pressTask: Task<Void, Never>?
+    /** A single tap waits this long for a second one before it pauses. */
+    private static let doubleTapWindow: TimeInterval = 0.28
+    /** The first tap's pause, until a second tap makes it a double tap. */
+    @State private var pendingPause: Task<Void, Never>?
+    @State private var lastTap = Date.distantPast
+    /** A double tap is going on: quick taps that follow belong to it, never pause. */
+    @State private var inDoubleTap = false
+    /** Its animation (nil when it couldn't like: signed out). */
+    @State private var tapRun: LikeAnimation?
+    @State private var bursts: [LikeBurst] = []
 
     var body: some View {
         let id = video.id
@@ -351,10 +362,10 @@ private struct ShortPage: View {
                 }
                 .opacity(framed ? 1 : 0)
             }
-            // Taps pause, a press and hold plays at 2×.
+            // A tap pauses, a double tap likes, a press and hold plays at 2×.
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture { if isCurrent { shorts.togglePause() } }
+                .onTapGesture(coordinateSpace: .local) { point in tapped(at: point) }
                 .onLongPressGesture(minimumDuration: 0.3, maximumDistance: 16, perform: {}, onPressingChanged: pressing)
             if isCurrent, shorts.paused {
                 Image(systemName: "play.fill")
@@ -435,9 +446,69 @@ private struct ShortPage: View {
                     .padding(.bottom, bottomInset)
                     .shortsChrome(hidden: hidden)
             }
+            if !bursts.isEmpty {
+                LikeBurstLayer(bursts: bursts)
+            }
         }
         .animation(.easeOut(duration: 0.18), value: shorts.paused)
         .animation(.easeOut(duration: 0.15), value: framed)
+        .onChange(of: isCurrent) { _, current in
+            if !current { endTaps() }
+        }
+    }
+
+    /**
+     * A tap pauses or plays, but only once it's sure no second tap follows; a
+     * second tap likes the Short instead, with an animation where it landed.
+     * Taps that keep coming quickly add more of the same animation.
+     */
+    private func tapped(at point: CGPoint) {
+        guard shorts.currentId == video.id else { return }
+        let now = Date()
+        let quick = now.timeIntervalSince(lastTap) < Self.doubleTapWindow
+        lastTap = now
+        if let pendingPause {
+            // The second tap: a like, and no pause.
+            pendingPause.cancel()
+            self.pendingPause = nil
+            inDoubleTap = true
+            tapRun = shorts.doubleTapLike(video.id) ? LikeAnimation.pick() : nil
+            burst(at: point)
+        } else if quick, inDoubleTap {
+            if tapRun != nil {
+                Haptics.tap()
+                burst(at: point)
+            }
+        } else {
+            inDoubleTap = false
+            tapRun = nil
+            pendingPause = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(Self.doubleTapWindow * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                pendingPause = nil
+                if shorts.currentId == video.id { shorts.togglePause() }
+            }
+        }
+    }
+
+    private func burst(at point: CGPoint) {
+        guard let style = tapRun else { return }
+        let added = LikeBurst(style: style, point: point, reduced: theme.reduceMotion)
+        // A handful at most, however fast the taps come.
+        if bursts.count >= 8 { bursts.removeFirst() }
+        bursts.append(added)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64((added.duration + 0.05) * 1_000_000_000))
+            bursts.removeAll { $0.id == added.id }
+        }
+    }
+
+    /** Swiped away: a pause still waiting is dropped. */
+    private func endTaps() {
+        pendingPause?.cancel()
+        pendingPause = nil
+        inDoubleTap = false
+        tapRun = nil
     }
 
     private func pressing(_ down: Bool) {
@@ -545,7 +616,7 @@ private struct ShortOverlay: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                ShortActions(video: video, details: details) { open(.menu) }
+                ShortActions(video: video, details: details, shorts: shorts) { open(.menu) }
                     // Taps anywhere in the column stay in it, never reaching the pause underneath.
                     .background(Color.clear.contentShape(Rectangle()).onTapGesture {})
             }
@@ -558,20 +629,19 @@ private struct ShortOverlay: View {
 private struct ShortActions: View {
     let video: VideoItem
     let details: VideoDetails?
+    let shorts: ShortsModel
     let openMenu: () -> Void
-    @State private var likeStatus: LikeStatus?
-    @State private var statusFor: String?
 
     var body: some View {
         let model = AppModel.shared
-        let status = statusFor == video.id ? (likeStatus ?? .indifferent) : (details?.likeStatus ?? .indifferent)
+        let status = shorts.likeStatus(video.id)
         let downloading = model.downloads.activeDownload(video.id)
         VStack(spacing: 0) {
             ShortButton(icon: status == .like ? "hand.thumbsup.fill" : "hand.thumbsup", title: details?.likesText ?? "Like") {
-                rate(status == .like ? .indifferent : .like)
+                shorts.rate(video.id, status == .like ? .indifferent : .like)
             }
             ShortButton(icon: status == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown", title: "Dislike") {
-                rate(status == .dislike ? .indifferent : .dislike)
+                shorts.rate(video.id, status == .dislike ? .indifferent : .dislike)
             }
             ShortButton(icon: "text.bubble.fill", title: details?.commentsCountText ?? "Comments") {
                 if let token = details?.commentsToken {
@@ -595,29 +665,6 @@ private struct ShortActions: View {
                 }
             }
             ShortButton(icon: "ellipsis", title: "More", action: openMenu)
-        }
-    }
-
-    private func rate(_ new: LikeStatus) {
-        let model = AppModel.shared
-        guard model.account.isSignedIn else {
-            model.messages.show("Sign in to YouTube (Settings → Account) to like videos.")
-            return
-        }
-        let id = video.id
-        statusFor = id
-        likeStatus = new
-        Haptics.success()
-        Task {
-            do {
-                switch new {
-                case .like: try await model.api.like(id)
-                case .dislike: try await model.api.dislike(id)
-                case .indifferent: try await model.api.removeLike(id)
-                }
-            } catch {
-                model.messages.error(error.localizedDescription)
-            }
         }
     }
 }

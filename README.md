@@ -25,8 +25,9 @@ and you can download them or save clips.
   the phone sideways for full screen.
 - **Shorts** in their own tab, full screen and swiped through like in
   YouTube, loaded ahead so they start at once and sharp, with the Shorts menu:
-  the sound's other Shorts, captions, audio language, speed, quality and
-  auto-scroll.
+  the sound's other Shorts, captions, audio language, speed, quality,
+  auto-scroll and clear screen. Double-tap a Short to like it, with one of
+  five animations.
 - **Dubbed videos play in their original language**, or the one you pick.
 - **The player's extras:** a queue, a sleep timer, end screens and info cards,
   "most replayed", live chat, ambient mode, and Watch on TV with a TV code.

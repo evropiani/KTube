@@ -45,6 +45,15 @@ enum ScreenshotDriver {
                 note = await waitForShorts(model.shorts)
                 model.shorts.setClearScreen(true)
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
+            case "likes":
+                // The five double-tap like animations of Shorts, each at three moments.
+                let gallery = UIHostingController(rootView: LikeAnimationGallery())
+                gallery.modalPresentationStyle = .fullScreen
+                let root = UIApplication.shared.connectedScenes
+                    .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                    .first?.rootViewController
+                root?.present(gallery, animated: false)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
             case "shortsviewer":
                 // A Short opened from a feed: the viewer, over everything. It starts on
                 // the test video, the one this runner is let play, so the Shorts

@@ -56,6 +56,8 @@ final class ShortsModel {
     private(set) var scrollRequest: ScrollRequest?
     /** Shorts taken out with "Not interested". */
     private(set) var hidden: Set<String> = []
+    /** Likes and dislikes given here, ahead of what YouTube's details last said. */
+    private(set) var ratings: [String: LikeStatus] = [:]
     /**
      * Clear screen, from the menu: only the video while it plays, for every
      * Short that follows, until it's turned off. A pause brings everything back.
@@ -610,6 +612,51 @@ final class ShortsModel {
             cues = WebVTT.parse(String(decoding: data, as: UTF8.self))
             cue = WebVTT.cue(in: cues, at: time)
         }
+    }
+
+    // ------------------------------------------------------------ likes --
+
+    /** Whether the account likes [id], dislikes it or neither. */
+    func likeStatus(_ id: String) -> LikeStatus {
+        ratings[id] ?? details[id]?.likeStatus ?? .indifferent
+    }
+
+    /**
+     * Likes, dislikes or takes either back, on the YouTube account. Signed
+     * out, it says how to sign in and returns false.
+     */
+    @discardableResult
+    func rate(_ id: String, _ new: LikeStatus) -> Bool {
+        let model = AppModel.shared
+        guard model.account.isSignedIn else {
+            model.messages.show("Sign in to YouTube (Settings → Account) to like videos.")
+            return false
+        }
+        let before = likeStatus(id)
+        ratings[id] = new
+        Haptics.success()
+        Task {
+            do {
+                switch new {
+                case .like: try await model.api.like(id)
+                case .dislike: try await model.api.dislike(id)
+                case .indifferent: try await model.api.removeLike(id)
+                }
+            } catch {
+                if ratings[id] == new { ratings[id] = before }
+                model.messages.error(error.localizedDescription)
+            }
+        }
+        return true
+    }
+
+    /** A double tap: likes the Short. One liked already stays liked. Signed out: false. */
+    func doubleTapLike(_ id: String) -> Bool {
+        if likeStatus(id) == .like, AppModel.shared.account.isSignedIn {
+            Haptics.tap()
+            return true
+        }
+        return rate(id, .like)
     }
 
     /** "Not interested" / "Don't recommend channel": tells YouTube, and the Short goes. */
