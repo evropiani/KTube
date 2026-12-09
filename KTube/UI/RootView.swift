@@ -19,6 +19,10 @@ struct RootView: View {
         }()
         let theme = KTheme(colors: .make(dark: dark, night: settings.nightMode), radii: .soft, settings: settings)
         MainUI()
+            .announcements(app: "KTube", style: AnnouncementStyle(
+                card: theme.colors.elevated, ink: theme.colors.ink, ink2: theme.colors.ink2,
+                accent: theme.colors.accent, onAccent: theme.colors.onAccent, radius: theme.radii.lg
+            ))
             .environment(\.theme, theme)
             .preferredColorScheme(onShorts ? .dark : (settings.theme == .system ? nil : (dark ? .dark : .light)))
             .tint(theme.colors.accent)
