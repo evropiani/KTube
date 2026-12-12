@@ -62,6 +62,10 @@ struct WatchDetails: View {
                                 .padding(.vertical, 6)
                                 .task(id: video.id) { chat.start(videoId: video.id, token: token, replay: details.liveChatIsReplay) }
                                 .onDisappear { chat.stop() }
+                        } else if let details = player.details, details.id == video.id, details.commentsToken == nil, let notice = details.liveChatNotice {
+                            LiveChatNotice(text: notice)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
                         }
                         CommentsTeaser()
                         if player.details == nil && player.error == nil {

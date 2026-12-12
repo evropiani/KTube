@@ -268,15 +268,49 @@ struct QueueSection: View {
 final class LiveChatModel {
     private(set) var messages: [ChatMessage] = []
     private(set) var error: String?
+    /** "Top chat" and "Live chat", once the first batch has said what they are. */
+    private(set) var modes: [ChatMode] = []
+    private(set) var mode: String?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var videoId: String?
+    @ObservationIgnored private var replay = false
+    /** The mode picked for a video, kept when the chat scrolls away and back. */
+    @ObservationIgnored private var picked: (videoId: String, mode: ChatMode)?
 
     func start(videoId: String, token: String, replay: Bool) {
         guard self.videoId != videoId || task == nil else { return }
         stop()
         self.videoId = videoId
+        self.replay = replay
+        modes = []
+        if let picked, picked.videoId == videoId {
+            mode = picked.mode.title
+            run(from: picked.mode.token)
+        } else {
+            picked = nil
+            mode = nil
+            run(from: token)
+        }
+    }
+
+    /** Reads the chat in another mode, from its start. */
+    func select(_ chosen: ChatMode) {
+        guard chosen.title != mode, let videoId else { return }
+        task?.cancel()
+        picked = (videoId, chosen)
+        mode = chosen.title
+        run(from: chosen.token)
+    }
+
+    /**
+     * Polls the chat from [token]. When a batch fails it waits and starts
+     * over from [token], which YouTube always answers, rather than retrying
+     * a continuation that may have gone stale.
+     */
+    private func run(from token: String) {
         messages = []
         error = nil
+        let replay = self.replay
         task = Task { [weak self] in
             var next: String? = token
             var seen = Set<String>()
@@ -287,6 +321,11 @@ final class LiveChatModel {
                         ? try await api.liveChatReplay(current, offset: AppModel.shared.player.time)
                         : try await api.liveChat(current)
                     guard let self, !Task.isCancelled else { return }
+                    self.error = nil
+                    if !page.modes.isEmpty, self.modes.isEmpty {
+                        self.modes = page.modes
+                        if self.mode == nil { self.mode = page.modes.first { $0.selected }?.title }
+                    }
                     let fresh = page.messages.filter { seen.insert($0.id).inserted }
                     if !fresh.isEmpty {
                         self.messages = Array((self.messages + fresh).suffix(200))
@@ -296,8 +335,10 @@ final class LiveChatModel {
                 } catch is CancellationError {
                     return
                 } catch {
-                    self?.error = error.localizedDescription
+                    guard !Task.isCancelled else { return }
+                    self?.error = "The chat didn't load: \(error.localizedDescription)"
                     try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    next = token
                 }
             }
         }
@@ -319,15 +360,49 @@ struct LiveChatPanel: View {
     var body: some View {
         let c = theme.colors
         VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation(theme.ease) { open.toggle() } } label: {
-                HStack {
-                    Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(c.accent)
-                    Text(replay ? "Chat replay" : "Live chat").font(KFont.titleSmall).foregroundStyle(c.ink)
-                    Spacer()
-                    Image(systemName: open ? "chevron.up" : "chevron.down").foregroundStyle(c.ink3)
+            HStack(spacing: 8) {
+                Button { withAnimation(theme.ease) { open.toggle() } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(c.accent)
+                        if chat.modes.count < 2 {
+                            Text(replay ? "Chat replay" : "Live chat").font(KFont.titleSmall).foregroundStyle(c.ink)
+                        }
+                    }
                 }
+                .buttonStyle(.plain)
+                if chat.modes.count > 1 {
+                    // As in YouTube: Top chat (spam left out) or Live chat (everything).
+                    Menu {
+                        ForEach(chat.modes) { mode in
+                            Button { chat.select(mode) } label: {
+                                if mode.title == chat.mode {
+                                    Label(mode.title, systemImage: "checkmark")
+                                } else {
+                                    Text(mode.title)
+                                }
+                                if let subtitle = mode.subtitle { Text(subtitle) }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(chat.mode ?? (replay ? "Chat replay" : "Live chat")).font(KFont.titleSmall).foregroundStyle(c.ink)
+                            Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(c.ink3)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Chat mode: \(chat.mode ?? "")")
+                }
+                Button { withAnimation(theme.ease) { open.toggle() } } label: {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Image(systemName: open ? "chevron.up" : "chevron.down").foregroundStyle(c.ink3)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(open ? "Hide the chat" : "Show the chat")
             }
-            .buttonStyle(.plain)
             if open {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -340,6 +415,7 @@ struct LiveChatPanel: View {
                                     .font(KFont.labelMedium).foregroundStyle(c.ink3)
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(height: 260)
                     .onChange(of: chat.messages.last?.id) { _, last in
@@ -348,6 +424,23 @@ struct LiveChatPanel: View {
                     }
                 }
             }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.elevated))
+    }
+}
+
+/** A live stream without a chat: YouTube's reason, where the chat would be. */
+struct LiveChatNotice: View {
+    @Environment(\.theme) private var theme
+    let text: String
+
+    var body: some View {
+        let c = theme.colors
+        HStack(spacing: 8) {
+            Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(c.ink3)
+            Text(text).font(KFont.labelMedium).foregroundStyle(c.ink3)
+            Spacer(minLength: 0)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.elevated))

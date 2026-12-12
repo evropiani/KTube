@@ -88,20 +88,27 @@ final class LiveTests: XCTestCase {
     }
 
     func testLiveChat() async throws {
-        let results = try await api.search("live news")
+        let results = try await api.search("live news", filter: SearchFilter(live: true))
         var checked = 0
         for item in results.items.prefix(12) {
             guard case .video(let video) = item, video.isLive else { continue }
             let details = try await api.next(videoId: video.id)
-            print("live candidate", video.id, details.liveChatToken != nil)
+            print("live candidate", video.id, details.liveChatToken != nil, details.liveChatNotice ?? "-")
             guard let token = details.liveChatToken else { continue }
             let page = try await api.liveChat(token)
-            print("chat", video.id, page.messages.count, page.messages.prefix(2).map { "\($0.author): \($0.text.prefix(30))" }, page.continuation != nil, page.wait)
+            print("chat", video.id, page.messages.count, page.messages.prefix(2).map { "\($0.author): \($0.text.prefix(30))" }, page.continuation != nil, page.wait, page.modes.map(\.title))
             XCTAssertNotNil(page.continuation)
+            // The other mode (Live chat, everything) answers too.
+            if let other = page.modes.first(where: { !$0.selected }) {
+                let all = try await api.liveChat(other.token)
+                print("chat mode", other.title, all.messages.count, all.continuation != nil)
+                XCTAssertNotNil(all.continuation)
+            }
             checked += 1
-            break
+            if checked == 3 { break }
         }
         print("live chats checked", checked)
+        XCTAssertGreaterThan(checked, 0)
     }
 
     func testTVLinkBadCode() async throws {

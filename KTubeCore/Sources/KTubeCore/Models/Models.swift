@@ -204,6 +204,8 @@ public struct VideoDetails: Sendable {
     /** For live streams: the token of the live chat (or its replay). */
     public var liveChatToken: String?
     public var liveChatIsReplay = false
+    /** For a live stream without a chat: YouTube's word on it ("Chat is disabled for this live stream."). */
+    public var liveChatNotice: String?
 
     public init(id: String, title: String, viewsText: String? = nil, shortViewsText: String? = nil, dateText: String? = nil, relativeDateText: String? = nil, description: String = "", channel: ChannelItem? = nil, likesText: String? = nil, likeStatus: LikeStatus? = nil, isSubscribed: Bool? = nil, related: [FeedItem] = [], relatedContinuation: String? = nil, commentsToken: String? = nil, commentsCountText: String? = nil, chapters: [Chapter] = [], playlist: PlaylistQueue? = nil) {
         self.id = id

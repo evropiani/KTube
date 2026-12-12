@@ -63,8 +63,9 @@ public enum WatchParser {
         let chat = results[path: "conversationBar", "liveChatRenderer"]
         if chat.exists {
             details.liveChatIsReplay = chat["isReplay"].bool ?? false
-            details.liveChatToken = chat.find("reloadContinuationData")["continuation"].string
-                ?? chat[path: "header", "liveChatHeaderRenderer"].find("continuation").string
+            details.liveChatToken = LiveChatParser.startToken(chat)
+        } else {
+            details.liveChatNotice = results[path: "conversationBar", "conversationBarRenderer", "availabilityMessage", "messageRenderer", "text"].text
         }
 
         // Related videos (sidebar), without adverts.

@@ -81,6 +81,23 @@ enum ScreenshotDriver {
             case "channel":
                 model.open(.channel("UCSMOQeBJ2RAnuFungnQOxLg"))
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
+            case "livechat":
+                // A live stream with its chat under it. The stream may not play from
+                // the runner's address; the chat comes through the watch page anyway.
+                let page = try? await model.api.search("live news", filter: SearchFilter(live: true))
+                let live = (page?.items ?? []).compactMap { item -> VideoItem? in
+                    if case .video(let video) = item, video.isLive { return video }
+                    return nil
+                }
+                note = "live=\(live.count) chat=none"
+                for video in live.prefix(8) {
+                    guard let details = try? await model.api.next(videoId: video.id), let token = details.liveChatToken else { continue }
+                    let first = try? await model.api.liveChat(token)
+                    note = "live=\(live.count) video=\(video.id) token=\(token.count) messages=\(first?.messages.count ?? -1) modes=\(first?.modes.map(\.title).joined(separator: "/") ?? "-")"
+                    model.play(video)
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
             default:
                 // The player, in one shape or another.
                 model.play(testVideo)

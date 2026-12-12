@@ -151,4 +151,69 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(video.notInterestedToken, "TOKEN-NI")
         XCTAssertEqual(video.dontRecommendToken, "TOKEN-DR")
     }
+
+    func testLiveChatStartsFromItsOwnToken() throws {
+        // The header's Top chat / Live chat tokens are short ones InnerTube refuses with a 400;
+        // the chat starts from the one in `continuations`, whichever key comes first.
+        let raw = """
+        {"contents": {"twoColumnWatchNextResults": {"conversationBar": {"liveChatRenderer": {
+          "header": {"liveChatHeaderRenderer": {"viewSelector": {"sortFilterSubMenuRenderer": {"subMenuItems": [
+            {"title": "Top chat", "selected": true, "continuation": {"reloadContinuationData": {"continuation": "SHORT-TOP"}}},
+            {"title": "Live chat", "selected": false, "continuation": {"reloadContinuationData": {"continuation": "SHORT-ALL"}}}
+          ]}}}},
+          "continuations": [{"reloadContinuationData": {"continuation": "THE-WHOLE-CHAT-TOKEN"}}],
+          "showButton": {"buttonRenderer": {"text": {"simpleText": "Show chat"}}}
+        }}}}}
+        """
+        for _ in 0..<20 {
+            let details = WatchParser.parse(try JSON(data: Data(raw.utf8)), videoId: "abcdefghijk")
+            XCTAssertEqual(details.liveChatToken, "THE-WHOLE-CHAT-TOKEN")
+            XCTAssertFalse(details.liveChatIsReplay)
+            XCTAssertNil(details.liveChatNotice)
+        }
+        // Without `continuations`, the longest token there is.
+        let bare = try JSON(data: Data(#"{"header": {"a": [{"reloadContinuationData": {"continuation": "SHORT"}}, {"reloadContinuationData": {"continuation": "MUCH-LONGER-TOKEN"}}]}}"#.utf8))
+        XCTAssertEqual(LiveChatParser.startToken(bare), "MUCH-LONGER-TOKEN")
+    }
+
+    func testLiveChatDisabledNotice() throws {
+        let raw = """
+        {"contents": {"twoColumnWatchNextResults": {"conversationBar": {"conversationBarRenderer": {"availabilityMessage": {"messageRenderer": {
+          "text": {"runs": [{"text": "Chat is disabled for this live stream."}]}}}}}}}}
+        """
+        let details = WatchParser.parse(try JSON(data: Data(raw.utf8)), videoId: "abcdefghijk")
+        XCTAssertNil(details.liveChatToken)
+        XCTAssertEqual(details.liveChatNotice, "Chat is disabled for this live stream.")
+    }
+
+    func testLiveChatPageModesAndMessages() throws {
+        let raw = """
+        {"continuationContents": {"liveChatContinuation": {
+          "continuations": [{"invalidationContinuationData": {"continuation": "NEXT", "timeoutMs": 10000}}],
+          "header": {"liveChatHeaderRenderer": {"viewSelector": {"sortFilterSubMenuRenderer": {"subMenuItems": [
+            {"title": "Top chat", "subtitle": "Some messages, such as potential spam, may not be visible", "selected": true,
+             "continuation": {"reloadContinuationData": {"continuation": "TOP"}}},
+            {"title": "Live chat", "subtitle": "All messages are visible", "selected": false,
+             "continuation": {"reloadContinuationData": {"continuation": "ALL"}}}
+          ]}}}},
+          "actions": [
+            {"clickTrackingParams": "x", "addChatItemAction": {"clientId": "c", "item": {"liveChatTextMessageRenderer": {
+              "id": "m1", "authorName": {"simpleText": "@someone"}, "message": {"runs": [{"text": "hello "}, {"emoji": {"emojiId": "👋"}}]},
+              "authorBadges": [{"liveChatAuthorBadgeRenderer": {"tooltip": "Moderator"}}]}}}},
+            {"addChatItemAction": {"item": {"liveChatPaidMessageRenderer": {
+              "id": "m2", "authorName": {"simpleText": "@fan"}, "purchaseAmountText": {"simpleText": "€5.00"}}}}}
+          ]
+        }}}
+        """
+        let page = LiveChatParser.parse(try JSON(data: Data(raw.utf8)))
+        XCTAssertEqual(page.continuation, "NEXT")
+        XCTAssertEqual(page.wait, 10)
+        XCTAssertEqual(page.modes.map(\.title), ["Top chat", "Live chat"])
+        XCTAssertEqual(page.modes.map(\.token), ["TOP", "ALL"])
+        XCTAssertEqual(page.modes.first { $0.selected }?.title, "Top chat")
+        XCTAssertEqual(page.messages.map(\.id), ["m1", "m2"])
+        XCTAssertEqual(page.messages[0].text, "hello 👋")
+        XCTAssertEqual(page.messages[0].badge, "Moderator")
+        XCTAssertEqual(page.messages[1].amount, "€5.00")
+    }
 }
