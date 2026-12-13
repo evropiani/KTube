@@ -570,7 +570,10 @@ struct DownloadSheet: View {
                                         .font(.system(size: 17, weight: .semibold))
                                         .foregroundStyle(c.accent)
                                         .frame(width: 28)
-                                    Text("Video").font(KFont.titleSmall).foregroundStyle(c.ink)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Video").font(KFont.titleSmall).foregroundStyle(c.ink)
+                                        Text(sizeText(height, stream: stream)).font(KFont.labelMedium).foregroundStyle(c.ink3)
+                                    }
                                     Spacer(minLength: 8)
                                     Picker("Quality", selection: Binding(
                                         get: { height },
@@ -580,7 +583,7 @@ struct DownloadSheet: View {
                                         }
                                     )) {
                                         ForEach(stream.downloadHeights, id: \.self) { h in
-                                            Text(heightTitle(h, stream: stream)).tag(h)
+                                            Text("\(h)p" + (h >= 720 ? " HD" : "")).tag(h)
                                         }
                                     }
                                     .pickerStyle(.menu)
@@ -636,12 +639,11 @@ struct DownloadSheet: View {
         .task { await load() }
     }
 
-    /** "720p HD · about 85 MB", for the dropdown. */
-    private func heightTitle(_ height: Int, stream: StreamInfo) -> String {
+    /** "MP4 · About 85 MB": what the size picked comes to. */
+    private func sizeText(_ height: Int, stream: StreamInfo) -> String {
         let pair = stream.downloadPair(maxHeight: height)
         let size = (pair.video?.estimatedSize(duration: stream.duration) ?? 0) + (pair.audio?.estimatedSize(duration: stream.duration) ?? 0)
-        let name = "\(height)p" + (height >= 720 ? " HD" : "")
-        return size > 0 ? "\(name) · about \(Format.bytes(size))" : name
+        return size > 0 ? "MP4 · About \(Format.bytes(size))" : "MP4"
     }
 
     private func preferredHeight(_ stream: StreamInfo) -> Int {
