@@ -53,7 +53,8 @@ struct NotificationsScreen: View {
         .background(c.background)
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        // In a task of its own, so redrawing the list doesn't cancel the load.
+        .refreshable { await Task { await load() }.value }
         .task { if items.isEmpty { await load() } }
     }
 

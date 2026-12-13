@@ -63,9 +63,12 @@ final class FeedModel {
             if items.isEmpty, !previous.items.isEmpty {
                 items = previous.items
                 continuation = previous.continuation
-                AppModel.shared.messages.error("Couldn't refresh: \(error.localizedDescription)")
-            } else if items.isEmpty {
+            }
+            if items.isEmpty {
                 self.error = error.localizedDescription
+            } else if !Self.isCancellation(error) {
+                // A refresh that failed leaves the list as it was, and says so.
+                AppModel.shared.messages.error("Couldn't refresh: \(error.localizedDescription)")
             }
         }
         loading = false
@@ -106,6 +109,10 @@ final class FeedModel {
         loaded = false
         loading = false
         error = nil
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     private static func unique(_ items: [FeedItem]) -> [FeedItem] {
@@ -173,7 +180,10 @@ struct FeedList<Header: View>: View {
             }
             .padding(.bottom, 24)
         }
-        .refreshable { await feed.load() }
+        // Pulled down: the load runs in a task of its own. SwiftUI cancels the
+        // pull's own task as soon as the list redraws (the load marks it
+        // loading), which cancelled YouTube's answer and left the feed as it was.
+        .refreshable { await Task { await feed.load() }.value }
         .onChange(of: scrollToTop) { _, _ in
             withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("feed-top", anchor: .top) }
         }
