@@ -30,7 +30,7 @@ public enum InnerTubeError: Error, LocalizedError, Equatable {
  */
 public actor InnerTube {
     public private(set) var session: WebSession
-    private let urlSession: URLSession
+    let urlSession: URLSession
     private var sessionObserver: (@Sendable (WebSession) -> Void)?
     private var bootstrapped = false
     /** The visitor id playback uses: never the signed-in browser's, so watching isn't tied to it. */

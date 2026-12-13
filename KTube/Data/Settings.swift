@@ -76,6 +76,8 @@ struct Settings: Codable, Equatable {
     // Privacy
     var keepHistory = true
     var keepSearchHistory = true
+    /** Signed in: what's watched goes into the account's YouTube history too, so its recommendations follow it. */
+    var youtubeHistory = false
     // Downloads and clips
     var downloadQuality: VideoQuality = .p720
     var clipQuality: VideoQuality = .p720

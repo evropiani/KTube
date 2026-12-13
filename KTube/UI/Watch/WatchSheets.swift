@@ -543,6 +543,8 @@ struct DownloadSheet: View {
     let video: VideoItem
     @State private var stream: StreamInfo?
     @State private var failed: String?
+    /** The size picked in the dropdown; nil: the one the setting asks for. */
+    @State private var chosenHeight: Int?
 
     var body: some View {
         let c = theme.colors
@@ -559,18 +561,47 @@ struct DownloadSheet: View {
             ScrollView {
                 VStack(spacing: 8) {
                     if let stream {
-                        ForEach(stream.downloadHeights, id: \.self) { height in
-                            let pair = stream.downloadPair(maxHeight: height)
-                            let size = (pair.video?.estimatedSize(duration: stream.duration) ?? 0) + (pair.audio?.estimatedSize(duration: stream.duration) ?? 0)
-                            OptionRow(
-                                icon: "film",
-                                title: "\(height)p" + (height >= 720 ? " HD" : ""),
-                                detail: size > 0 ? "About \(Format.bytes(size))" : "Video",
-                                recommended: height == preferredHeight(stream)
-                            ) {
-                                model.downloads.download(merged(stream), kind: .video, height: height)
-                                dismiss()
+                        if !stream.downloadHeights.isEmpty {
+                            // One dropdown for the size, rather than a row per size.
+                            let height = chosenHeight ?? preferredHeight(stream)
+                            VStack(spacing: 12) {
+                                HStack(spacing: 14) {
+                                    Image(systemName: "film")
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(c.accent)
+                                        .frame(width: 28)
+                                    Text("Video").font(KFont.titleSmall).foregroundStyle(c.ink)
+                                    Spacer(minLength: 8)
+                                    Picker("Quality", selection: Binding(
+                                        get: { height },
+                                        set: { value in
+                                            Haptics.select()
+                                            chosenHeight = value
+                                        }
+                                    )) {
+                                        ForEach(stream.downloadHeights, id: \.self) { h in
+                                            Text(heightTitle(h, stream: stream)).tag(h)
+                                        }
+                                    }
+                                    .pickerStyle(.menu)
+                                    .tint(c.accent)
+                                }
+                                Button {
+                                    Haptics.tap()
+                                    model.downloads.download(merged(stream), kind: .video, height: height)
+                                    dismiss()
+                                } label: {
+                                    Label("Download \(height)p", systemImage: "arrow.down")
+                                        .font(KFont.labelLarge)
+                                        .foregroundStyle(c.onAccent)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 44)
+                                        .background(Capsule().fill(c.accent))
+                                }
+                                .buttonStyle(PressScaleStyle())
                             }
+                            .padding(14)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.elevated))
                         }
                         if let audio = stream.appleAudioFormats.first {
                             OptionRow(icon: "music.note", title: "Sound only", detail: "M4A · About \(Format.bytes(audio.estimatedSize(duration: stream.duration)))") {
@@ -603,6 +634,14 @@ struct DownloadSheet: View {
         }
         .background(c.background)
         .task { await load() }
+    }
+
+    /** "720p HD · about 85 MB", for the dropdown. */
+    private func heightTitle(_ height: Int, stream: StreamInfo) -> String {
+        let pair = stream.downloadPair(maxHeight: height)
+        let size = (pair.video?.estimatedSize(duration: stream.duration) ?? 0) + (pair.audio?.estimatedSize(duration: stream.duration) ?? 0)
+        let name = "\(height)p" + (height >= 720 ? " HD" : "")
+        return size > 0 ? "\(name) · about \(Format.bytes(size))" : name
     }
 
     private func preferredHeight(_ stream: StreamInfo) -> Int {
@@ -702,12 +741,25 @@ struct PlayerSettingsSheet: View {
         VStack(spacing: 0) {
             SheetHeader(title: "Playback")
             List {
-                Section("Quality") {
-                    choice("Auto", detail: model.metered ? "Mobile data: up to \(model.settings.settings.cellularQuality.label)" : "Best for your connection", selected: player.quality == .auto) {
-                        player.setQuality(.auto)
+                Section {
+                    // A dropdown rather than a row per size.
+                    Picker("Quality", selection: Binding(
+                        get: { player.quality },
+                        set: { value in
+                            guard value != player.quality else { return }
+                            Haptics.select()
+                            player.setQuality(value)
+                        }
+                    )) {
+                        Text("Auto").tag(VideoQuality.auto)
+                        ForEach(VideoQuality.fixed.filter { heights.contains($0.rawValue) || $0 == player.quality }) { q in
+                            Text(Self.qualityTitle(q)).tag(q)
+                        }
                     }
-                    ForEach(VideoQuality.fixed.filter { heights.contains($0.rawValue) }) { q in
-                        choice(q.label + (q.rawValue >= 720 ? " HD" : ""), selected: player.quality == q) { player.setQuality(q) }
+                    .pickerStyle(.menu)
+                } footer: {
+                    if player.quality == .auto {
+                        Text(model.metered ? "Auto on mobile data: up to \(model.settings.settings.cellularQuality.label)" : "Auto: the best your connection allows")
                     }
                 }
                 Section("Speed") {
@@ -839,6 +891,11 @@ struct PlayerSettingsSheet: View {
         .background(c.background)
     }
 
+    /** "1080p HD", "480p". */
+    static func qualityTitle(_ quality: VideoQuality) -> String {
+        quality.label + (quality.rawValue >= 720 ? " HD" : "")
+    }
+
     /** One line in a dropdown: "German (dubbed)". */
     private static func menuTitle(_ title: String, _ detail: String?) -> String {
         guard let detail, !detail.isEmpty else { return title }
@@ -853,22 +910,6 @@ struct PlayerSettingsSheet: View {
             // The choice it was set with, near enough.
             let left = Int((end.timeIntervalSinceNow / 60).rounded(.up))
             return [5, 10, 15, 30, 45, 60, 90].first { $0 >= left } ?? 90
-        }
-    }
-
-    private func choice(_ title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.select()
-            action()
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).foregroundStyle(theme.colors.ink)
-                    if let detail { Text(detail).font(KFont.labelSmall).foregroundStyle(theme.colors.ink3) }
-                }
-                Spacer()
-                if selected { Image(systemName: "checkmark").foregroundStyle(theme.colors.accent) }
-            }
         }
     }
 }

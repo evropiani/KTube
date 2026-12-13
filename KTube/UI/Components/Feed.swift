@@ -15,6 +15,8 @@ final class FeedModel {
 
     @ObservationIgnored var first: () async throws -> FeedPage
     @ObservationIgnored var more: (String) async throws -> FeedPage
+    /** Told about each item as its card comes on screen. */
+    @ObservationIgnored var onShow: (@MainActor (FeedItem) -> Void)?
     @ObservationIgnored private var generation = 0
 
     init(first: @escaping () async throws -> FeedPage, more: @escaping (String) async throws -> FeedPage = { try await AppModel.shared.api.browseContinuation($0) }) {
@@ -27,16 +29,30 @@ final class FeedModel {
         await load()
     }
 
-    func load() async {
+    /**
+     * Loads the first page again. With [visibly], the list empties into its
+     * loading cards straight away, so a refresh is seen to happen; if it
+     * fails, what was there comes back.
+     */
+    func load(visibly: Bool = false) async {
         generation += 1
         let mine = generation
+        let previous = (items: items, continuation: continuation)
+        if visibly, !items.isEmpty {
+            withAnimation(.easeOut(duration: 0.2)) {
+                items = []
+                continuation = nil
+            }
+        }
         loading = true
         error = nil
         do {
             let page = try await first()
             guard mine == generation else { return }
-            items = Self.unique(page.items)
-            continuation = page.continuation
+            withAnimation(visibly ? .easeOut(duration: 0.25) : nil) {
+                items = Self.unique(page.items)
+                continuation = page.continuation
+            }
             // A first page with almost nothing in it: fetch the next straight away.
             if items.count < 6, let token = continuation, let next = try? await more(token), mine == generation {
                 items = Self.unique(items + next.items)
@@ -44,7 +60,13 @@ final class FeedModel {
             }
         } catch {
             guard mine == generation else { return }
-            if items.isEmpty { self.error = error.localizedDescription }
+            if items.isEmpty, !previous.items.isEmpty {
+                items = previous.items
+                continuation = previous.continuation
+                AppModel.shared.messages.error("Couldn't refresh: \(error.localizedDescription)")
+            } else if items.isEmpty {
+                self.error = error.localizedDescription
+            }
         }
         loading = false
         loaded = true
@@ -140,7 +162,7 @@ struct FeedList<Header: View>: View {
                     EmptyState(icon: emptyIcon, title: emptyTitle, message: emptyMessage)
                         .padding(.top, 60)
                 } else {
-                    FeedItems(items: shown, compact: compact)
+                    FeedItems(items: shown, compact: compact, onShow: feed.onShow)
                     if feed.continuation != nil {
                         ProgressView()
                             .frame(maxWidth: .infinity)
@@ -176,6 +198,8 @@ struct FeedItems: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     let items: [FeedItem]
     var compact = false
+    /** Told about each item as its card comes on screen. */
+    var onShow: (@MainActor (FeedItem) -> Void)? = nil
 
     private enum Block: Identifiable {
         case item(FeedItem)
@@ -212,28 +236,40 @@ struct FeedItems: View {
         if sizeClass == .regular && !compact {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16, alignment: .top)], spacing: 20) {
                 ForEach(items) { item in
-                    switch item {
-                    case .video(let v), .short(let v): VideoCard(video: v)
-                    case .channel(let c): ChannelRow(channel: c)
-                    case .playlist(let p): PlaylistRow(playlist: p)
+                    Group {
+                        switch item {
+                        case .video(let v), .short(let v): VideoCard(video: v)
+                        case .channel(let c): ChannelRow(channel: c)
+                        case .playlist(let p): PlaylistRow(playlist: p)
+                        }
                     }
+                    .onAppear { onShow?(item) }
                 }
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
         } else {
             ForEach(blocks) { block in
-                switch block {
-                case .shorts(let list):
-                    ShortsShelf(videos: list)
-                case .item(let item):
-                    switch item {
-                    case .video(let v), .short(let v):
-                        if compact { VideoRow(video: v).padding(.horizontal, 16).padding(.vertical, 6) } else { VideoCard(video: v).padding(.bottom, 18) }
-                    case .channel(let c):
-                        ChannelRow(channel: c).padding(.horizontal, 16).padding(.vertical, 8)
-                    case .playlist(let p):
-                        PlaylistRow(playlist: p).padding(.horizontal, 16).padding(.vertical, 8)
+                Group {
+                    switch block {
+                    case .shorts(let list):
+                        ShortsShelf(videos: list)
+                    case .item(let item):
+                        switch item {
+                        case .video(let v), .short(let v):
+                            if compact { VideoRow(video: v).padding(.horizontal, 16).padding(.vertical, 6) } else { VideoCard(video: v).padding(.bottom, 18) }
+                        case .channel(let c):
+                            ChannelRow(channel: c).padding(.horizontal, 16).padding(.vertical, 8)
+                        case .playlist(let p):
+                            PlaylistRow(playlist: p).padding(.horizontal, 16).padding(.vertical, 8)
+                        }
+                    }
+                }
+                .onAppear {
+                    guard let onShow else { return }
+                    switch block {
+                    case .shorts(let list): list.forEach { onShow(.short($0)) }
+                    case .item(let item): onShow(item)
                     }
                 }
             }

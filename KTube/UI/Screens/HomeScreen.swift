@@ -59,6 +59,66 @@ enum LocalFeeds {
     }
 }
 
+/**
+ * What Home has put on screen lately, kept for three days, across launches.
+ * A refresh leaves these out, so it brings videos not seen yet instead of
+ * the same ones again further down.
+ */
+@MainActor
+final class HomeSeen {
+    static let shared = HomeSeen()
+    private static let key = "ktube.home.seen"
+    private static let keep: TimeInterval = 3 * 86400
+    private static let limit = 4000
+
+    private var seen: [String: Date] = [:]
+    private var saveTask: Task<Void, Never>?
+
+    private init() {
+        let stored = UserDefaults.standard.dictionary(forKey: Self.key) as? [String: Double] ?? [:]
+        let cutoff = Date().addingTimeInterval(-Self.keep)
+        for (id, time) in stored {
+            let date = Date(timeIntervalSince1970: time)
+            if date > cutoff { seen[id] = date }
+        }
+    }
+
+    func contains(_ item: FeedItem) -> Bool {
+        seen[Self.key(item)] != nil
+    }
+
+    func mark(_ item: FeedItem) {
+        let key = Self.key(item)
+        guard seen[key] == nil else { return }
+        seen[key] = Date()
+        scheduleSave()
+    }
+
+    /** A video counts once, whether it came as a card or a Short. */
+    private static func key(_ item: FeedItem) -> String {
+        item.video?.id ?? item.id
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.save()
+        }
+    }
+
+    private func save() {
+        let cutoff = Date().addingTimeInterval(-Self.keep)
+        var kept = seen.filter { $0.value > cutoff }
+        if kept.count > Self.limit {
+            kept = Dictionary(uniqueKeysWithValues: kept.sorted { $0.value > $1.value }.prefix(Self.limit).map { ($0.key, $0.value) })
+        }
+        seen = kept
+        UserDefaults.standard.set(kept.mapValues { $0.timeIntervalSince1970 }, forKey: Self.key)
+    }
+}
+
 /** Home: YouTube's own recommendations when signed in; made on the phone otherwise. */
 @MainActor
 @Observable
@@ -74,31 +134,89 @@ final class HomeModel {
     private(set) var chips: [Chip] = []
     var selected: String?
     @ObservationIgnored private var configuredFor: Bool?
-    /** What the last loads put at the top: a refresh moves it down, so something new comes up. */
-    @ObservationIgnored private var shown: Set<String> = []
+    private var seen: HomeSeen { HomeSeen.shared }
+
+    init() {
+        feed.onShow = { item in HomeSeen.shared.mark(item) }
+    }
 
     /**
-     * A feed page as it should look this time: what was on top before goes to
-     * the end, and with [shuffle] (feeds made on the phone, and topic searches,
-     * which YouTube answers the same way each time) the rest is mixed.
+     * A paged feed with what Home showed before left out. When too little is
+     * left, the pages after it are fetched too (YouTube's feeds go on a long
+     * way), until there's enough new to fill the screen. If YouTube has
+     * nothing new at all, the page is shown as it is, and Home says so.
      */
-    private func freshen(_ page: FeedPage, shuffle: Bool) -> FeedPage {
-        var unseen: [FeedItem] = []
-        var seen: [FeedItem] = []
-        for item in page.items {
-            if shown.contains(item.id) { seen.append(item) } else { unseen.append(item) }
-        }
-        if shuffle { unseen.shuffle() }
+    private func unseen(_ page: FeedPage, more: (String) async throws -> FeedPage, minimum: Int = 8, maxPages: Int = 5, announce: Bool = true) async -> FeedPage {
         var result = page
-        result.items = unseen + seen
-        if shown.count > 500 { shown.removeAll() }
-        shown.formUnion(result.items.prefix(20).map(\.id))
+        result.items = page.items.filter { !seen.contains($0) }
+        var token = page.continuation
+        var pages = 0
+        while result.items.filter({ if case .short = $0 { return false } else { return true } }).count < minimum, let current = token, pages < maxPages {
+            pages += 1
+            guard let next = try? await more(current) else { break }
+            let known = Set(result.items.map(\.id))
+            result.items += next.items.filter { !seen.contains($0) && !known.contains($0.id) }
+            token = next.continuation == current ? nil : next.continuation
+        }
+        result.continuation = token
+        if result.items.isEmpty {
+            if announce, !page.items.isEmpty {
+                AppModel.shared.messages.show("Nothing new from YouTube yet. These are ones you've seen.")
+            }
+            return page
+        }
         return result
     }
 
-    /** Loads the chip on show again, with something new on top. */
+    /** The next page of a paged feed, with what Home showed before (or shows now) left out. */
+    private func unseenMore(_ token: String, more: @escaping (String) async throws -> FeedPage) async throws -> FeedPage {
+        let page = try await more(token)
+        let listed = Set(feed.items.map(\.id))
+        var result = page
+        result.items = page.items.filter { !seen.contains($0) && !listed.contains($0.id) }
+        // Keep going while a page brings nothing new, so the list never stalls on a spinner.
+        var pages = 0
+        while result.items.count < 4, let current = result.continuation, pages < 5 {
+            pages += 1
+            let next = try await more(current)
+            let known = listed.union(result.items.map(\.id))
+            result.items += next.items.filter { !seen.contains($0) && !known.contains($0.id) }
+            result.continuation = next.continuation == current ? nil : next.continuation
+        }
+        if result.items.isEmpty { result.continuation = nil }
+        return result
+    }
+
+    /** A feed made in one piece (For You, topic searches): what Home showed before goes to the end. */
+    private func unseenFirst(_ page: FeedPage, shuffle: Bool) -> FeedPage {
+        var fresh: [FeedItem] = []
+        var old: [FeedItem] = []
+        for item in page.items {
+            if seen.contains(item) { old.append(item) } else { fresh.append(item) }
+        }
+        if shuffle { fresh.shuffle() }
+        var result = page
+        result.items = fresh + old
+        return result
+    }
+
+    /** Loads the chip on show again, with only videos Home hasn't shown yet. */
     func refresh() async {
-        await feed.load()
+        await feed.load(visibly: true)
+    }
+
+    /** YouTube's own paged feeds (signed-in Home and its chips), with what was seen left out. */
+    private func usePaged(_ first: @escaping () async throws -> FeedPage) {
+        let more: (String) async throws -> FeedPage = { try await AppModel.shared.api.browseContinuation($0) }
+        feed.reset { [weak self] in
+            let page = try await first()
+            guard let self else { return page }
+            return await self.unseen(page, more: more)
+        }
+        feed.more = { [weak self] token in
+            guard let self else { return try await more(token) }
+            return try await self.unseenMore(token, more: more)
+        }
     }
 
     func configure(signedIn: Bool, force: Bool = false) async {
@@ -106,13 +224,12 @@ final class HomeModel {
         configuredFor = signedIn
         selected = nil
         if signedIn {
-            feed.reset { [weak self] in
+            usePaged { [weak self] in
                 let result = try await AppModel.shared.api.home()
                 self?.chips = result.chips.map { Chip(title: $0.title, token: $0.token) }
                 if self?.selected == nil { self?.selected = self?.chips.first?.title }
-                return self?.freshen(result.page, shuffle: false) ?? result.page
+                return result.page
             }
-            feed.more = { try await AppModel.shared.api.browseContinuation($0) }
         } else {
             let library = AppModel.shared.library
             let hasHistory = !library.history.isEmpty || !library.subscriptions.isEmpty
@@ -126,23 +243,15 @@ final class HomeModel {
         selected = title
         let chip = chips.first { $0.title == title }
         if let token = chip?.token {
-            feed.reset { [weak self] in
-                let page = try await AppModel.shared.api.browseContinuation(token)
-                return self?.freshen(page, shuffle: false) ?? page
-            }
-            feed.more = { try await AppModel.shared.api.browseContinuation($0) }
+            usePaged { try await AppModel.shared.api.browseContinuation(token) }
         } else if title == "For You" {
             feed.reset { [weak self] in
                 let videos = await LocalFeeds.recommendations()
                 let page = FeedPage(items: videos.map { .video($0) })
-                return self?.freshen(page, shuffle: true) ?? page
+                return self?.unseenFirst(page, shuffle: true) ?? page
             }
         } else if chip?.token == nil, configuredFor == true, title == chips.first?.title {
-            feed.reset { [weak self] in
-                let page = try await AppModel.shared.api.home().page
-                return self?.freshen(page, shuffle: false) ?? page
-            }
-            feed.more = { try await AppModel.shared.api.browseContinuation($0) }
+            usePaged { try await AppModel.shared.api.home().page }
         } else {
             let query = title == "Popular" ? "trending" : title
             let filter = SearchFilter(sort: title == "Popular" ? .viewCount : .relevance, kind: .video, uploadDate: title == "Popular" ? .week : .month)
@@ -153,7 +262,7 @@ final class HomeModel {
                     page.items += next.items
                     page.continuation = next.continuation
                 }
-                return self?.freshen(page, shuffle: true) ?? page
+                return self?.unseenFirst(page, shuffle: true) ?? page
             }
             feed.more = { try await AppModel.shared.api.searchContinuation($0) }
         }

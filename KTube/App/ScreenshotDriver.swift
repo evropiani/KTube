@@ -107,6 +107,21 @@ enum ScreenshotDriver {
                 case "controls":
                     player.pause()
                     player.showControls(autoHide: false)
+                case "chapters":
+                    // The test video has no chapters: three made up, to show the skip buttons.
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    player.debugSetChapters([
+                        Chapter(title: "Intro", start: 0),
+                        Chapter(title: "The chorus everyone knows", start: 20),
+                        Chapter(title: "Ending", start: 150),
+                    ])
+                    player.seek(to: 30)
+                    player.pause()
+                    player.showControls(autoHide: false)
+                    note += " chapter=\(player.currentChapter?.title ?? "-") next=\(player.nextChapter?.title ?? "-")"
+                case "playersettings":
+                    model.ui.playerSettingsOpen = true
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
                 case "fullscreen":
                     player.enterFullscreen()
                     try? await Task.sleep(nanoseconds: 3_000_000_000)

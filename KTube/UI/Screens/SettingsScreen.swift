@@ -141,7 +141,14 @@ private struct AccountSettings: View {
                 }
             }
         } footer: {
-            Footnote(text: "Signing in is optional. You sign in on Google's own page, which KTube shows exactly as Safari would; your password goes to Google only. KTube keeps the session in the iPhone's keychain and uses it the way youtube.com does: for your feed, subscriptions, playlists, likes and Watch Later. What you watch is played without your account, so it doesn't go into your YouTube history.")
+            Footnote(text: "Signing in is optional. You sign in on Google's own page, which KTube shows exactly as Safari would; your password goes to Google only. KTube keeps the session in the iPhone's keychain and uses it the way youtube.com does: for your feed, subscriptions, playlists, likes and Watch Later. What you watch is played without your account.")
+        }
+        if account.isSignedIn {
+            Section {
+                Toggle("Add what I watch to YouTube history", isOn: setting(\.youtubeHistory))
+            } footer: {
+                Footnote(text: "Off, nothing you watch in KTube reaches your YouTube history, and YouTube's recommendations on Home change only every day or so. On, a video you watch for a few seconds goes into your history as on youtube.com, with how far you got, so Home follows what you watch. Videos still play without your account.")
+            }
         }
         Section {
             NavigationLink("Channels you follow", value: Route.localSubscriptions)
@@ -414,8 +421,8 @@ private struct PrivacySettings: View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 PrivacyPoint(icon: "eye.slash", text: "No analytics, no crash reporting, no ad or tracking SDKs. KTube talks only to YouTube, Google's sign-in page if you use it, and SponsorBlock.")
-                PrivacyPoint(icon: "rectangle.slash", text: "Ads are left out of every feed and never played. The watch-time and ad pings YouTube's own apps send are never sent.")
-                PrivacyPoint(icon: "person.crop.circle.badge.questionmark", text: "Videos are played anonymously, without your account, so nothing you watch in KTube goes into your YouTube history.")
+                PrivacyPoint(icon: "rectangle.slash", text: "Ads are left out of every feed and never played. YouTube's ad pings are never sent, and its watch-time pings only if you ask for your YouTube history (Account).")
+                PrivacyPoint(icon: "person.crop.circle.badge.questionmark", text: "Videos are played anonymously, without your account, so nothing you watch in KTube goes into your YouTube history unless you turn that on under Account.")
                 PrivacyPoint(icon: "link", text: "Shared links are clean: the tracking parameters YouTube adds (si=, feature=, pp=) are taken off.")
             }
             .padding(.vertical, 6)

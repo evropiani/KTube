@@ -139,12 +139,10 @@ private struct BottomBar: View {
                     Text("\(Format.clock(shownTime)) / \(Format.clock(player.duration))")
                         .font(.system(size: 13, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.white)
+                        .fixedSize()
                 }
-                if let chapter = player.currentChapter {
-                    Text("· \(chapter.title)")
-                        .font(KFont.labelMedium)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(1)
+                if let chapter = player.currentChapter, player.video?.isLive != true {
+                    ChapterSkipper(chapter: chapter, fullscreen: fullscreen)
                 }
                 Spacer(minLength: 0)
                 if fullscreen {
@@ -163,6 +161,58 @@ private struct BottomBar: View {
             .padding(.horizontal, fullscreen ? 0 : 8)
             SeekBar(scrubbing: $scrubbing, fullscreen: fullscreen)
         }
+    }
+}
+
+/**
+ * The chapter playing, between buttons to the previous and next chapter.
+ * Back goes to the start of this chapter, or to the one before within its
+ * first seconds; the title opens the description with every chapter.
+ */
+private struct ChapterSkipper: View {
+    let chapter: Chapter
+    let fullscreen: Bool
+
+    var body: some View {
+        let player = AppModel.shared.player
+        let hasNext = player.nextChapter != nil
+        HStack(spacing: 0) {
+            skipButton(icon: "chevron.left", label: "Previous chapter") { player.skipToPreviousChapter() }
+            Button {
+                Haptics.tap()
+                AppModel.shared.ui.descriptionOpen = true
+            } label: {
+                Text(chapter.title)
+                    .font(KFont.labelMedium)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .frame(maxWidth: fullscreen ? 320 : 150, minHeight: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle())
+            .accessibilityLabel("Chapter: \(chapter.title)")
+            .accessibilityHint("Shows every chapter")
+            skipButton(icon: "chevron.right", label: "Next chapter") { player.skipToNextChapter() }
+                .opacity(hasNext ? 1 : 0.35)
+                .disabled(!hasNext)
+        }
+        .background(Capsule().fill(.black.opacity(0.32)))
+    }
+
+    private func skipButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+            AppModel.shared.player.touchedControls()
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel(label)
     }
 }
 

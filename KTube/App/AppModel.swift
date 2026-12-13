@@ -145,6 +145,8 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var downloads = DownloadManager(model: self)
     @ObservationIgnored private(set) lazy var player = PlayerModel(model: self)
     @ObservationIgnored private(set) lazy var clips = ClipExporter(model: self)
+    /** Sends what's watched to the account's YouTube history, when that's turned on. */
+    @ObservationIgnored private(set) lazy var youtubeHistory = YouTubeHistory(model: self)
     /** The Shorts tab's feed and player. */
     @ObservationIgnored private(set) lazy var shorts = ShortsModel()
     /** The Shorts viewer's own feed while it's open. */

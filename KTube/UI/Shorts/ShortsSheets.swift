@@ -133,12 +133,26 @@ private struct ShortsMenuSheet: View {
                         .padding(.vertical, 4)
                     }
                 }
-                Section("Quality") {
-                    choice("Auto", detail: model.metered ? "Mobile data: your setting" : "Up to 1080p", selected: shorts.qualityOverride == nil) {
-                        shorts.setQuality(nil)
+                Section {
+                    // A dropdown rather than a row per size.
+                    Picker("Quality", selection: Binding(
+                        get: { shorts.qualityOverride ?? .auto },
+                        set: { value in
+                            let pick: VideoQuality? = value == .auto ? nil : value
+                            guard pick != shorts.qualityOverride else { return }
+                            Haptics.select()
+                            shorts.setQuality(pick)
+                        }
+                    )) {
+                        Text("Auto").tag(VideoQuality.auto)
+                        ForEach(Self.qualities) { q in
+                            Text(PlayerSettingsSheet.qualityTitle(q)).tag(q)
+                        }
                     }
-                    ForEach(Self.qualities) { q in
-                        choice(q.label + (q.rawValue >= 720 ? " HD" : ""), selected: shorts.qualityOverride == q) { shorts.setQuality(q) }
+                    .pickerStyle(.menu)
+                } footer: {
+                    if shorts.qualityOverride == nil {
+                        Text(model.metered ? "Auto on mobile data: your setting" : "Auto: up to 1080p")
                     }
                 }
                 Section {
@@ -204,27 +218,6 @@ private struct ShortsMenuSheet: View {
                     if let detail { Text(detail).font(KFont.labelSmall).foregroundStyle(c.ink3) }
                 }
                 Spacer()
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func choice(_ title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
-        let c = theme.colors
-        return Button {
-            Haptics.select()
-            action()
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(KFont.bodyMedium).foregroundStyle(c.ink)
-                    if let detail { Text(detail).font(KFont.labelSmall).foregroundStyle(c.ink3) }
-                }
-                Spacer()
-                if selected {
-                    Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(c.accent)
-                }
             }
             .contentShape(Rectangle())
         }

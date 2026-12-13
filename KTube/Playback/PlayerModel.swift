@@ -499,6 +499,41 @@ final class PlayerModel {
         details?.chapters.last { $0.start <= time + 0.5 }
     }
 
+    #if DEBUG
+    /** For CI's screenshots: chapters on a video that has none. */
+    func debugSetChapters(_ chapters: [Chapter]) {
+        details?.chapters = chapters
+    }
+    #endif
+
+    /** The chapter after the one playing, if there is one. */
+    var nextChapter: Chapter? {
+        details?.chapters.first { $0.start > time + 0.5 }
+    }
+
+    /** Skips to the start of the next chapter. */
+    func skipToNextChapter() {
+        guard let next = nextChapter else { return }
+        seek(to: next.start)
+    }
+
+    /**
+     * Back to the start of the chapter playing, or, within its first three
+     * seconds, to the start of the one before (as a music player's back button does).
+     */
+    func skipToPreviousChapter() {
+        guard let chapters = details?.chapters, !chapters.isEmpty else { return }
+        guard let index = chapters.lastIndex(where: { $0.start <= time + 0.5 }) else {
+            seek(to: 0)
+            return
+        }
+        if time - chapters[index].start > 3 || index == 0 {
+            seek(to: chapters[index].start)
+        } else {
+            seek(to: chapters[index - 1].start)
+        }
+    }
+
     func playNext() {
         guard let next = nextVideo else { return }
         if userQueue.first?.id == next.id {
@@ -980,6 +1015,9 @@ final class PlayerModel {
         var entry = video
         if entry.thumbnail == nil { entry.thumbnail = Thumbnails.video(entry.id) }
         model.library.recordWatch(entry, position: position, duration: duration)
+        if !video.isLive {
+            model.youtubeHistory.update(videoId: video.id, position: position, leaving: force)
+        }
     }
 
     private func observeApp() {

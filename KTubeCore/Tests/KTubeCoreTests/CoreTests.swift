@@ -216,4 +216,31 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(page.messages[0].badge, "Moderator")
         XCTAssertEqual(page.messages[1].amount, "€5.00")
     }
+
+    func testWatchHistoryPings() throws {
+        let raw = #"{"playbackTracking": {"videostatsPlaybackUrl": {"baseUrl": "https://s.youtube.com/api/stats/playback?cl=1&docid=abcdefghijk&ei=E&len=212&el=embedded&ver=1"}, "videostatsWatchtimeUrl": {"baseUrl": "https://s.youtube.com/api/stats/watchtime?docid=abcdefghijk&len=212"}}}"#
+        let report = try XCTUnwrap(WatchHistoryReport.from(try JSON(data: Data(raw.utf8)), videoId: "abcdefghijk", cpn: "CPNCPNCPNCPNCPN0"))
+        func query(_ url: URL?) -> [String: String] {
+            let items = URLComponents(url: url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
+        }
+        let playback = query(report.playbackPing(position: 12.5))
+        XCTAssertEqual(playback["ver"], "2")
+        XCTAssertEqual(playback["cpn"], "CPNCPNCPNCPNCPN0")
+        XCTAssertEqual(playback["cmt"], "12.500")
+        XCTAssertEqual(playback["el"], "detailpage")
+        XCTAssertEqual(playback["docid"], "abcdefghijk")
+        XCTAssertEqual(playback["len"], "212")
+        XCTAssertNil(playback["st"])
+        let watchtime = query(report.watchtimePing(position: 90))
+        XCTAssertEqual(watchtime["st"], "0")
+        XCTAssertEqual(watchtime["et"], "90.000")
+        XCTAssertEqual(watchtime["cpn"], "CPNCPNCPNCPNCPN0")
+        XCTAssertTrue(report.watchtimePing(position: 1)!.absoluteString.hasPrefix("https://s.youtube.com/api/stats/watchtime?"))
+        // A fresh nonce is 16 characters of base64url.
+        let fresh = try XCTUnwrap(WatchHistoryReport.from(try JSON(data: Data(raw.utf8)), videoId: "abcdefghijk"))
+        XCTAssertEqual(fresh.cpn.count, 16)
+        // A player answer without the pings (signed out, unplayable) gives none.
+        XCTAssertNil(WatchHistoryReport.from(try JSON(data: Data(#"{"playabilityStatus": {"status": "ERROR"}}"#.utf8)), videoId: "x"))
+    }
 }

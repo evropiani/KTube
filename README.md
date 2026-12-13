@@ -12,9 +12,10 @@ and you can download them or save clips.
   page), the streams YouTube gives its own Apple Vision Pro app, with Picture
   in Picture, AirPlay, background audio and the lock screen controls.
 - **No ads, no tracking.** Ads are left out of every feed and never played.
-  KTube has no analytics or tracking code and doesn't send YouTube's
-  watch-time and ad pings. Shared links lose their tracking parameters.
-  SponsorBlock skips sponsor reads, privately.
+  KTube has no analytics or tracking code and doesn't send YouTube's ad
+  pings, or its watch-time pings unless you ask for your YouTube history
+  (below). Shared links lose their tracking parameters. SponsorBlock skips
+  sponsor reads, privately.
 - **Download** a video (MP4 up to 1080p, or just the sound as M4A) to watch
   offline. Downloads appear in the Files app and can go to Photos.
 - **Clip** any part of a video, up to three minutes, into a video of its own.
@@ -35,7 +36,12 @@ and you can download them or save clips.
   playlists, likes, comments, notifications and Watch Later, and to switch
   between your channels. Without an account, KTube builds a home feed on the
   phone from what you watch and the channels you follow.
-- Comments, chapters, captions (translated into any language, in the size you
+- **Home never repeats itself.** A refresh (pull down, or tap Home again)
+  leaves out every video Home showed you in the last three days and digs
+  further into YouTube's feed for new ones. Signed in, you can let KTube add
+  what you watch to your YouTube history (Settings › Account), so YouTube's
+  recommendations follow it as in its own app; it's off unless you turn it on.
+- Comments, chapters (with buttons to skip to the next or previous one), captions (translated into any language, in the size you
   like), playlists, channel posts, hashtags, voice search, search filters,
   Restricted Mode, history and Watch Later kept on the phone, Kinema's look
   with liquid glass on iOS 26 and four app icons.
@@ -59,7 +65,10 @@ every way the page can see (the same engine, user agent and cookie store,
 nothing injected). Afterwards KTube talks to YouTube exactly as youtube.com
 does in Safari, with the same client name, version and signature, and lets
 youtube.com refresh the session now and then, as a browser does. Videos are
-fetched without your account, so what you watch isn't linked to it.
+fetched without your account, so what you watch isn't linked to it, unless
+you turn on "Add what I watch to YouTube history" in Settings › Account:
+then KTube tells YouTube what you watched, the way youtube.com does, while
+the videos themselves still come without your account.
 
 That keeps KTube as close to a normal browser as an app can be, but no
 third-party YouTube app can promise Google won't notice it. Using one breaks
