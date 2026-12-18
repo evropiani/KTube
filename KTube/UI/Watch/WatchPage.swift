@@ -498,6 +498,7 @@ private struct PullWatcher: UIViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject {
         var parent: PullWatcher
         private weak var scroll: UIScrollView?
