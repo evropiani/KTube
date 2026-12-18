@@ -479,6 +479,17 @@ private struct AboutSettings: View {
             .padding(.vertical, 10)
         }
         Section {
+            Button {
+                AppModel.shared.ui.whatsNewOpen = true
+            } label: {
+                HStack {
+                    Label("What's new", systemImage: "sparkles")
+                    Spacer()
+                    Text(version).foregroundStyle(c.ink3)
+                }
+            }
+        }
+        Section {
             Link(destination: URL(string: "https://sponsor.ajay.app")!) { Label("SponsorBlock", systemImage: "forward.frame") }
         } footer: {
             Footnote(text: "KTube isn't made by or connected with YouTube or Google. YouTube is a trademark of Google LLC.")

@@ -14,12 +14,15 @@ struct WatchSheets: ViewModifier {
                 CommentsSheet()
                     .environment(\.theme, theme)
                     .presentationDetents([.fraction(0.62), .large])
+                    // Scrolling scrolls the comments; only pulling the top of the sheet makes it taller.
+                    .presentationContentInteraction(.scrolls)
                     .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.62)))
             }
             .sheet(isPresented: Binding(get: { ui.descriptionOpen }, set: { ui.descriptionOpen = $0 })) {
                 DescriptionSheet()
                     .environment(\.theme, theme)
                     .presentationDetents([.fraction(0.62), .large])
+                    .presentationContentInteraction(.scrolls)
                     .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.62)))
             }
             .sheet(item: Binding(get: { player.presentation == .expanded ? ui.downloadVideo : nil }, set: { ui.downloadVideo = $0 })) { video in

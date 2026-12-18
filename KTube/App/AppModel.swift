@@ -61,6 +61,8 @@ final class UIState {
     var showLogin = false
     var commentsOpen = false
     var descriptionOpen = false
+    /** What's new: once on the first start after an update, and from Settings → About. */
+    var whatsNewOpen = false
     var downloadVideo: VideoItem?
     var clipOpen = false
     var playerSettingsOpen = false

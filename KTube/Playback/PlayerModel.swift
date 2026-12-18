@@ -97,6 +97,10 @@ final class PlayerModel {
     @ObservationIgnored private var plainHLS = false
     @ObservationIgnored private var played: [String] = []
     @ObservationIgnored private var deviceTurnedLandscape = false
+    /** The picture is really moving: not paused, and not waiting to load. */
+    @ObservationIgnored private var rolling = false
+    /** The video just opened hasn't played a frame yet. */
+    @ObservationIgnored private var firstRoll = true
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
     @ObservationIgnored private var shownCards: Set<String> = []
     @ObservationIgnored private var teaserTask: Task<Void, Never>?
@@ -161,6 +165,7 @@ final class PlayerModel {
         nowPlayingArtwork = nil
         played.removeAll { $0 == item.id }
         played.append(item.id)
+        firstRoll = true
         if presentation == .hidden || presentation == .mini, !fullscreen {
             presentation = .expanded
         }
@@ -855,11 +860,11 @@ final class PlayerModel {
         scheduleHide(true)
     }
 
-    private func scheduleHide(_ autoHide: Bool) {
+    private func scheduleHide(_ autoHide: Bool, after seconds: Double = 3.5) {
         hideControlsTask?.cancel()
         guard autoHide else { return }
         hideControlsTask = Task {
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled, isPlaying, !ended else { return }
             withAnimation(.easeOut(duration: 0.25)) { controlsVisible = false }
         }
@@ -877,10 +882,15 @@ final class PlayerModel {
             DispatchQueue.main.async {
                 guard let self else { return }
                 let playing = status == .playing
-                let wasPlaying = self.isPlaying
+                let wasRolling = self.rolling
+                self.rolling = playing
                 self.isPlaying = status != .paused
                 self.buffering = status == .waitingToPlayAtSpecifiedRate && waiting != .noItemToPlay
-                if playing, !wasPlaying { self.scheduleHide(true) }
+                // The picture has started moving (a new video once it has loaded, or after a
+                // pause): the controls fade by themselves. Waiting to load counts as playing
+                // for isPlaying, so this goes by the moment it really plays.
+                if playing, !wasRolling { self.scheduleHide(true, after: self.firstRoll ? 2.5 : 3.5) }
+                if playing { self.firstRoll = false }
                 if !self.isPlaying { self.showControls(autoHide: false) }
                 self.updateNowPlaying()
             }

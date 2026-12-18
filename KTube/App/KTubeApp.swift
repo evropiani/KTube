@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo)
+        // Before anything this launch writes, so a first start can be told from an update.
+        WhatsNew.noteLaunch()
         _ = AppModel.shared
         #if DEBUG
         ScreenshotDriver.start()

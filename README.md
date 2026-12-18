@@ -23,7 +23,9 @@ and you can download them or save clips.
   leave it; drag the page down into the mini player and the mini player up
   again (or down to close it); double-tap the sides to skip, keep tapping to
   skip further; press and hold for 2× speed; pinch to fill the screen; turn
-  the phone sideways for full screen.
+  the phone sideways for full screen, or pull the page down from the title.
+- **What's new**: after each update, a page shows once what changed since the
+  version you had (Settings → About KTube → What's new opens it again).
 - **Shorts** in their own tab, full screen and swiped through like in
   YouTube, loaded ahead so they start at once and sharp, with the Shorts menu:
   the sound's other Shorts, captions, audio language, speed, quality,

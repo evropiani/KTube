@@ -32,6 +32,9 @@ enum ScreenshotDriver {
                 model.submitSearch("lofi hip hop")
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
+            case "whatsnew":
+                model.ui.whatsNewOpen = true
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
             case "subscriptions":
                 model.ui.select(.library)
                 model.ui.push(.subscriptions)

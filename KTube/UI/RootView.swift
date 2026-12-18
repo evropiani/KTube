@@ -161,10 +161,23 @@ struct MainUI: View {
             LoginView()
                 .environment(\.theme, theme)
         }
+        .task {
+            // A moment after opening, so it slides up over the app rather than with it.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            WhatsNew.check()
+        }
+        .sheet(isPresented: Binding(get: { ui.whatsNewOpen }, set: { ui.whatsNewOpen = $0 }), onDismiss: { WhatsNew.markSeen() }) {
+            WhatsNewScreen {
+                WhatsNew.markSeen()
+                ui.whatsNewOpen = false
+            }
+            .environment(\.theme, theme)
+        }
         .sheet(item: Binding(get: { ui.shortsComments }, set: { ui.shortsComments = $0 })) { target in
             CommentsSheet(token: target.token, videoId: target.videoId)
                 .environment(\.theme, theme)
                 .presentationDetents([.fraction(0.62), .large])
+                .presentationContentInteraction(.scrolls)
         }
         .sheet(item: Binding(get: { ui.shortsSheet }, set: { ui.shortsSheet = $0 })) { sheet in
             ShortsSheetView(sheet: sheet)

@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import UIKit
 
@@ -36,6 +37,7 @@ struct WatchDetails: View {
     @State private var loadingMore = false
     @State private var detailsId: String?
     @State private var chat = LiveChatModel()
+    @State private var pull = PullState()
 
     var body: some View {
         let model = AppModel.shared
@@ -75,7 +77,9 @@ struct WatchDetails: View {
                     }
                 }
                 .padding(.bottom, 40)
+                .background(PullWatcher(threshold: PullState.threshold, onChange: { pull.amount = $0 }, onRelease: enterFullscreen))
             }
+            .overlay(alignment: .top) { PullHint(pull: pull) }
             .onChange(of: player.video?.id) { _, _ in
                 reader.scrollTo("top", anchor: .top)
             }
@@ -85,6 +89,16 @@ struct WatchDetails: View {
             detailsId = id
             moreRelated = []
             relatedToken = player.details?.relatedContinuation
+        }
+    }
+
+    /** Pulled down far enough from the title and let go: the video goes full screen, sideways when it's wide. */
+    private func enterFullscreen() {
+        let spring: Animation? = theme.reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)
+        // After the scroll view has finished with the touch: full screen takes this page away.
+        DispatchQueue.main.async {
+            pull.amount = 0
+            withAnimation(spring) { AppModel.shared.player.enterFullscreen() }
         }
     }
 
@@ -400,5 +414,143 @@ private struct QueuePanel: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.glassStrong))
         .padding(.horizontal, 14)
         .padding(.bottom, 12)
+    }
+}
+
+// ------------------------------------------------------- pull for full screen --
+
+/** How far the page is pulled down past its top, for the hint. */
+@Observable
+final class PullState {
+    /** How far to pull (past the top, as the page moves) before letting go goes full screen. */
+    static let threshold: CGFloat = 64
+    var amount: CGFloat = 0
+}
+
+/** The full screen sign that grows in the gap above the title while the page is pulled down. */
+private struct PullHint: View {
+    @Environment(\.theme) private var theme
+    let pull: PullState
+
+    var body: some View {
+        let c = theme.colors
+        let amount = pull.amount
+        let progress = min(1, amount / PullState.threshold)
+        let ready = amount >= PullState.threshold
+        if amount > 4 {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(ready ? c.onAccent : c.ink2)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(ready ? c.accent : c.glassStrong))
+                .scaleEffect(0.6 + 0.4 * progress)
+                .opacity(Double(progress))
+                // In the middle of the gap the pull opens.
+                .offset(y: max(0, amount / 2 - 18))
+                .animation(.easeOut(duration: 0.15), value: ready)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/**
+ * Watches the drags of the scroll view it is put in. A drag that starts with
+ * the page at its top (the title in view) and pulls it down past [threshold]
+ * calls [onRelease] when the finger lets go; a tick says it's far enough.
+ * Done in UIKit because SwiftUI doesn't say when a scroll's finger lifts (iOS 17).
+ */
+private struct PullWatcher: UIViewRepresentable {
+    let threshold: CGFloat
+    var onChange: (CGFloat) -> Void
+    var onRelease: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> Finder {
+        let view = Finder()
+        view.coordinator = context.coordinator
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Finder, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    static func dismantleUIView(_ view: Finder, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    /** Finds the scroll view above it once it is on screen. */
+    final class Finder: UIView {
+        weak var coordinator: Coordinator?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else {
+                coordinator?.detach()
+                return
+            }
+            var view = superview
+            while let current = view, !(current is UIScrollView) { view = current.superview }
+            if let scroll = view as? UIScrollView { coordinator?.attach(scroll) }
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: PullWatcher
+        private weak var scroll: UIScrollView?
+        private var fromTop = false
+        private var ready = false
+
+        init(_ parent: PullWatcher) {
+            self.parent = parent
+        }
+
+        func attach(_ scroll: UIScrollView) {
+            guard scroll !== self.scroll else { return }
+            detach()
+            self.scroll = scroll
+            scroll.panGestureRecognizer.addTarget(self, action: #selector(pan(_:)))
+        }
+
+        func detach() {
+            scroll?.panGestureRecognizer.removeTarget(self, action: #selector(pan(_:)))
+            scroll = nil
+        }
+
+        @objc private func pan(_ recognizer: UIPanGestureRecognizer) {
+            guard let scroll else { return }
+            // How far the content sits below its top: the rubber band of a pull down.
+            let pulled = -(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+            switch recognizer.state {
+            case .began:
+                // At the top, or nearly: the title is in view.
+                fromTop = pulled >= -24
+                ready = false
+            case .changed:
+                guard fromTop else { return }
+                let amount = max(0, pulled)
+                parent.onChange(amount)
+                let past = amount >= parent.threshold
+                if past != ready {
+                    ready = past
+                    if past { Haptics.tap() }
+                }
+            case .ended:
+                let go = fromTop && max(0, pulled) >= parent.threshold
+                finish()
+                if go { parent.onRelease() }
+            default:
+                finish()
+            }
+        }
+
+        private func finish() {
+            if fromTop { parent.onChange(0) }
+            fromTop = false
+            ready = false
+        }
     }
 }
