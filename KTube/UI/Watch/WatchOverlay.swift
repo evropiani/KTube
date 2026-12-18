@@ -107,7 +107,10 @@ struct WatchOverlay: View {
                 .accessibilityHidden(true)
 
             if expanded {
-                PlayerSurface(fullscreen: fullscreen, compact: !fullscreen, onPan: { phase in
+                // Full screen with the phone upright: the controls keep clear of the
+                // Dynamic Island and the home bar.
+                let upright = fullscreen && full.height > full.width
+                PlayerSurface(fullscreen: fullscreen, compact: !fullscreen, edges: upright ? EdgeInsets(top: insets.top, leading: 0, bottom: insets.bottom, trailing: 0) : EdgeInsets(), onPan: { phase in
                     handlePan(phase, fullscreen: fullscreen, travel: travel)
                 })
                 .frame(width: videoRect.width, height: videoRect.height)
@@ -290,6 +293,8 @@ struct PlayerSurface: View {
     @Environment(\.theme) private var theme
     let fullscreen: Bool
     var compact = true
+    /** Room kept free at the screen's edges, in full screen with the phone upright. */
+    var edges = EdgeInsets()
     let onPan: (WatchOverlay.PanPhase) -> Void
     @State private var feedback: SeekFeedback?
 
@@ -326,6 +331,7 @@ struct PlayerSurface: View {
             )
 
             CaptionsView(fullscreen: fullscreen)
+                .padding(.bottom, edges.bottom)
                 .allowsHitTesting(false)
 
             // The creator's end screen, under the controls while they show.
@@ -333,6 +339,7 @@ struct PlayerSurface: View {
                 EndscreenView()
             }
             CardTeaserView(fullscreen: fullscreen)
+                .padding(.top, edges.top)
 
             if let feedback {
                 SeekRipple(feedback: feedback)
@@ -348,13 +355,13 @@ struct PlayerSurface: View {
                     .frame(height: 30)
                     .background(Capsule().fill(.black.opacity(0.6)))
                     .frame(maxHeight: .infinity, alignment: .top)
-                    .padding(.top, fullscreen ? 24 : 10)
+                    .padding(.top, (fullscreen ? 24 : 10) + edges.top)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
 
             if player.error != nil || player.ended || player.loading || player.controlsVisible {
-                PlayerControls(fullscreen: fullscreen)
+                PlayerControls(fullscreen: fullscreen, edges: edges)
                     .transition(.opacity)
             } else if !fullscreen, player.duration > 0 {
                 // Controls hidden: a thin line along the bottom still shows how far it is.

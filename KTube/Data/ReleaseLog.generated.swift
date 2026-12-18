@@ -2,6 +2,19 @@
 
 /** Every released version's notes (Markdown), newest first. */
 let RELEASE_LOG: [(version: String, notes: String)] = [
+    ("1.8.1", ####"""
+Pulling down for full screen keeps the phone upright.
+
+## Changed
+
+- **Full screen from the title stays upright.** Pulling down from a video's title and letting go now opens full screen without turning anything: the video goes across the screen, the phone stays upright, and the controls keep clear of the Dynamic Island and the home bar. Turning the phone itself sideways still turns the video, as before. The full screen button and swiping the video up work as they did.
+
+## Install
+
+Download **KTube.ipa** below and install it with Sideloadly (Windows, Mac), AltStore or SideStore. Step by step: https://github.com/evropiani/KTube/blob/main/docs/INSTALL.md
+
+KTube takes two App IDs (the app and its share button). In Sideloadly, leave "Remove app extensions" off.
+"""####),
     ("1.8.0", ####"""
 Pull down for full screen, comments that scroll, and controls that get out of the way.
 

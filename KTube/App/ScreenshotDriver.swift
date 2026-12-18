@@ -129,6 +129,11 @@ enum ScreenshotDriver {
                     player.enterFullscreen()
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
                     player.showControls(autoHide: false)
+                case "fullupright":
+                    // Pulling the page down: full screen with the phone kept upright.
+                    player.enterFullscreen(upright: true)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    player.showControls(autoHide: false)
                 case "mini":
                     player.minimize()
                     try? await Task.sleep(nanoseconds: 2_000_000_000)

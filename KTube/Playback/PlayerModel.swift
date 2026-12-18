@@ -22,6 +22,8 @@ final class PlayerModel {
     // ---------------------------------------------------------------- what --
     var presentation: PlayerPresentation = .hidden
     private(set) var fullscreen = false
+    /** Full screen with the phone kept upright, even for a wide video (pulling the page down). */
+    private(set) var fullscreenUpright = false
     private(set) var video: VideoItem?
     private(set) var stream: StreamInfo?
     private(set) var details: VideoDetails?
@@ -798,14 +800,18 @@ final class PlayerModel {
 
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
-    /** Full screen: landscape for wide videos, the whole screen in portrait for tall ones. */
-    func enterFullscreen(_ orientation: UIInterfaceOrientationMask = .landscapeRight) {
+    /**
+     * Full screen: landscape for wide videos, the whole screen in portrait for
+     * tall ones. [upright] keeps a wide one upright too, across the screen.
+     */
+    func enterFullscreen(_ orientation: UIInterfaceOrientationMask = .landscapeRight, upright: Bool = false) {
         guard presentation != .hidden else { return }
         presentation = .expanded
         fullscreen = true
+        fullscreenUpright = upright
         deviceTurnedLandscape = UIDevice.current.orientation.isLandscape
         showControls()
-        guard isPhone, videoAspect > 1.05 else { return }
+        guard isPhone, videoAspect > 1.05, !upright else { return }
         AppDelegate.lock(orientation)
         Task {
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -816,6 +822,7 @@ final class PlayerModel {
     func exitFullscreen() {
         guard fullscreen else { return }
         fullscreen = false
+        fullscreenUpright = false
         zoomToFill = false
         if isPhone { AppDelegate.lock(.portrait) }
         showControls()
@@ -830,7 +837,8 @@ final class PlayerModel {
         guard isPhone, model.settings.settings.rotateToFullscreen, presentation == .expanded else { return }
         let orientation = UIDevice.current.orientation
         if orientation.isLandscape {
-            if !fullscreen, videoAspect > 1.05 {
+            // Turning the phone itself sideways still turns the picture, upright full screen too.
+            if !fullscreen || fullscreenUpright, videoAspect > 1.05 {
                 enterFullscreen(orientation == .landscapeLeft ? .landscapeRight : .landscapeLeft)
             }
             deviceTurnedLandscape = true

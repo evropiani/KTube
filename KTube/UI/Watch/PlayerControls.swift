@@ -5,6 +5,7 @@ import UIKit
 struct PlayerControls: View {
     @Environment(\.theme) private var theme
     let fullscreen: Bool
+    var edges = EdgeInsets()
 
     var body: some View {
         let player = AppModel.shared.player
@@ -27,8 +28,8 @@ struct PlayerControls: View {
                     BottomBar(fullscreen: fullscreen)
                 }
                 .padding(.horizontal, fullscreen ? 20 : 6)
-                .padding(.top, fullscreen ? 10 : 2)
-                .padding(.bottom, fullscreen ? 14 : 0)
+                .padding(.top, (fullscreen ? 10 : 2) + edges.top)
+                .padding(.bottom, (fullscreen ? 14 : 0) + edges.bottom)
             }
         }
     }

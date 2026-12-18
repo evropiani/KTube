@@ -16,11 +16,18 @@ struct WhatsNewItem: Identifiable {
 @MainActor
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.8.1": [
+            WhatsNewItem(
+                icon: "arrow.up.left.and.arrow.down.right",
+                title: "Full screen that stays upright",
+                text: "Pulling down from a video's title now opens full screen with the phone upright: the video across the screen, nothing turns. Turning the phone itself sideways still turns the video, as before. The full screen button and swiping the video up work as they did."
+            ),
+        ],
         "1.8.0": [
             WhatsNewItem(
                 icon: "arrow.up.left.and.arrow.down.right",
                 title: "Pull down for full screen",
-                text: "On a video's page, pull down from the title and let go: the video goes full screen, turned sideways. A round sign shows when you've pulled far enough."
+                text: "On a video's page, pull down from the title and let go: the video goes full screen, with the phone staying upright. A round sign shows when you've pulled far enough."
             ),
             WhatsNewItem(
                 icon: "text.bubble",

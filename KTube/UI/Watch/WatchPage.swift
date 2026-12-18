@@ -92,13 +92,13 @@ struct WatchDetails: View {
         }
     }
 
-    /** Pulled down far enough from the title and let go: the video goes full screen, sideways when it's wide. */
+    /** Pulled down far enough from the title and let go: the video goes full screen, the phone staying upright. */
     private func enterFullscreen() {
         let spring: Animation? = theme.reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)
         // After the scroll view has finished with the touch: full screen takes this page away.
         DispatchQueue.main.async {
             pull.amount = 0
-            withAnimation(spring) { AppModel.shared.player.enterFullscreen() }
+            withAnimation(spring) { AppModel.shared.player.enterFullscreen(upright: true) }
         }
     }
 
