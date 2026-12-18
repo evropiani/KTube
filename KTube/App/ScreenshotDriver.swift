@@ -180,6 +180,8 @@ enum ScreenshotDriver {
             "endscreen=\(player.extras?.endscreen.count ?? -1)",
             "heatmap=\(player.details?.heatmap.count ?? -1)",
             "ambient=\(player.ambient.count)",
+            // Seconds into playback the controls should have faded by themselves.
+            "controls=\(player.controlsVisible ? "shown" : "faded")",
             "error=\(player.error ?? "-")",
         ].joined(separator: " ")
     }
