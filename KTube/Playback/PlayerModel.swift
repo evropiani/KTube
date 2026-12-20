@@ -94,9 +94,17 @@ final class PlayerModel {
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored private var hideControlsTask: Task<Void, Never>?
     @ObservationIgnored private var lastRecorded: Double = -100
+    /** Fresh stream links were fetched once already for this video. */
     @ObservationIgnored private var retried = false
-    /** KTube's reordered playlist is skipped: it failed, or AirPlay needs YouTube's own link. */
-    @ObservationIgnored private var plainHLS = false
+    /** Where the video plays from: the files first, YouTube's HLS when they fail or for AirPlay. */
+    @ObservationIgnored private var source: StreamSource = .files
+    /** Times this video stopped loading and was opened again; each try starts smaller. */
+    @ObservationIgnored private var stalls = 0
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
+    /** While it waits to play: since when, how much was loaded, and when that last grew. */
+    @ObservationIgnored private var waitStart: Date?
+    @ObservationIgnored private var waitLoaded: Double = 0
+    @ObservationIgnored private var waitProgress: Date?
     @ObservationIgnored private var played: [String] = []
     @ObservationIgnored private var deviceTurnedLandscape = false
     /** The picture is really moving: not paused, and not waiting to load. */
@@ -160,7 +168,9 @@ final class PlayerModel {
         ambient = []
         loopRange = nil
         retried = false
-        plainHLS = false
+        source = .files
+        stalls = 0
+        waitStart = nil
         boosted = false
         zoomToFill = false
         lastRecorded = -100
@@ -180,7 +190,8 @@ final class PlayerModel {
         userQueue.removeAll { $0.id == item.id }
     }
 
-    private func load(_ item: VideoItem, playlistId: String?, startAt: Double?) async {
+    /** [reuse]: the stream links already fetched, when only the source changes. */
+    private func load(_ item: VideoItem, playlistId: String?, startAt: Double?, reuse: StreamInfo? = nil) async {
         let settings = model.settings.settings
         let resume = startAt ?? (settings.resumePlayback ? model.library.resumePosition(item.id) : nil)
         // A downloaded copy plays from the phone, with no network at all.
@@ -200,7 +211,8 @@ final class PlayerModel {
         }
         playingOffline = false
         do {
-            let info = try await model.api.player(item.id)
+            let info: StreamInfo
+            if let reuse, reuse.videoId == item.id { info = reuse } else { info = try await model.api.player(item.id) }
             guard !Task.isCancelled else { return }
             guard info.isPlayable, info.hasStreams else {
                 throw PlayerError.unplayable(info.reason ?? "This video can't be played.")
@@ -240,16 +252,29 @@ final class PlayerModel {
 
     private func makeItem(_ info: StreamInfo) async -> AVPlayerItem? {
         let options: [String: Any] = [AVURLAssetHTTPUserAgentKey: info.client.streamUserAgent]
+        // Start as sharp as the setting allows (Auto: 1080p, 720p on mobile data)
+        // instead of at the smallest size; after a stall, smaller.
+        let q = effectiveQuality
+        var start = q == .auto ? (model.metered ? 720 : 1080) : q.rawValue
+        if stalls > 0 { start = min(start, stalls == 1 ? 720 : 480) }
+        // A TV can't open playlists made on the phone: YouTube's own link.
+        if player.isExternalPlaybackActive, info.hlsURL != nil { source = .plainHLS }
+        if source == .files {
+            // The files go up to 1080p (H.264); sharper, as asked, is YouTube's HLS.
+            if q.rawValue <= 1080 || info.hlsURL == nil, let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start) {
+                let item = AVPlayerItem(asset: asset)
+                item.preferredForwardBufferDuration = 0
+                item.startsOnFirstEligibleVariant = true
+                return item
+            }
+            source = .hls
+        }
         if let hls = info.hlsURL {
             let agent = info.client.streamUserAgent
             let asset: AVURLAsset
-            if plainHLS || player.isExternalPlaybackActive {
+            if source == .plainHLS {
                 asset = HLSRewriter.plainAsset(for: hls, userAgent: agent)
             } else {
-                // Start as sharp as the setting allows (Auto: 1080p, 720p on mobile
-                // data) instead of at YouTube's first-listed 240p.
-                let q = effectiveQuality
-                let start = q == .auto ? (model.metered ? 720 : 1080) : q.rawValue
                 asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, audio: model.settings.settings.audioPreference, userAgent: agent)
             }
             let item = AVPlayerItem(asset: asset)
@@ -284,6 +309,7 @@ final class PlayerModel {
     private func start(_ item: AVPlayerItem, at position: Double?) {
         observe(item)
         startAmbient(item)
+        startWatchdog(item)
         player.replaceCurrentItem(with: item)
         if let position, position > 1 {
             let target = CMTime(seconds: position, preferredTimescale: 600)
@@ -401,7 +427,11 @@ final class PlayerModel {
 
     func setQuality(_ value: VideoQuality) {
         quality = value
-        if stream?.hlsURL != nil || playingOffline {
+        if source == .files, !playingOffline, effectiveQuality.rawValue > 1080, let stream, stream.hlsURL != nil, let video {
+            // Sharper than the files go: YouTube's HLS, from where it was.
+            source = .hls
+            reload(video, at: time, reuse: stream)
+        } else if stream?.hlsURL != nil || playingOffline {
             applyQuality()
         } else if let video {
             // Separate files: open the stream again at the new size, where it was.
@@ -783,6 +813,7 @@ final class PlayerModel {
         cancelCountdown()
         loadTask?.cancel()
         detailsTask?.cancel()
+        watchdog?.cancel()
         if fullscreen { exitFullscreen() }
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -914,11 +945,19 @@ final class PlayerModel {
      * reordered playlist: the video goes on from where it was with YouTube's own.
      */
     private func externalPlaybackChanged(_ external: Bool) {
-        guard external, !plainHLS, HLSRewriter.isRewritten(player.currentItem), let video else { return }
-        plainHLS = true
-        let position = time
+        let item = player.currentItem
+        guard external, source != .plainHLS, HLSRewriter.isRewritten(item) || FilesPlayback.isFiles(item),
+              let video, let stream, stream.hlsURL != nil else { return }
+        source = .plainHLS
+        reload(video, at: time, reuse: stream)
+    }
+
+    /** Opens the video again from [position], with the source chosen now. */
+    private func reload(_ video: VideoItem, at position: Double, reuse: StreamInfo?) {
         loadTask?.cancel()
-        loadTask = Task { await load(video, playlistId: queue?.id, startAt: position) }
+        watchdog?.cancel()
+        waitStart = nil
+        loadTask = Task { await load(video, playlistId: queue?.id, startAt: position, reuse: reuse) }
     }
 
     private func observe(_ item: AVPlayerItem) {
@@ -965,26 +1004,89 @@ final class PlayerModel {
     }
 
     private func itemFailed(_ message: String?) {
-        // KTube's reordered playlist didn't work: play YouTube's as it is.
-        if !plainHLS, HLSRewriter.isRewritten(player.currentItem), let video {
-            plainHLS = true
-            let position = time
-            loadTask?.cancel()
-            loadTask = Task { await load(video, playlistId: queue?.id, startAt: position) }
+        recover(message, stalled: false)
+    }
+
+    /**
+     * The video failed or stopped loading: go on from where it was with
+     * fresh links if they've expired, else with the next source, else with
+     * fresh links once; after that, say so (with Try Again).
+     */
+    private func recover(_ message: String?, stalled: Bool) {
+        guard let video, !playingOffline else {
+            error = message ?? "The video stopped loading."
             return
         }
-        // Stream links expire after a few hours: fetch new ones once, and carry on where it was.
-        if !retried, let video, !playingOffline {
+        if stalled { stalls += 1 }
+        let position = time
+        let expired = (stream?.expiresAt ?? .distantFuture) < Date().addingTimeInterval(60)
+        if !expired, let stream, let next = source.next(hasHLS: stream.hlsURL != nil) {
+            source = next
+            reload(video, at: position, reuse: stream)
+            return
+        }
+        // Stream links expire after a few hours, and another answer may come from another client.
+        if !retried {
             retried = true
-            let position = time
+            source = .files
             loadTask?.cancel()
+            watchdog?.cancel()
+            waitStart = nil
             loadTask = Task {
                 await model.api.distrustStreams()
                 await load(video, playlistId: queue?.id, startAt: position)
             }
             return
         }
-        error = message ?? "The video stopped loading."
+        watchdog?.cancel()
+        player.pause()
+        error = stalled ? "The video isn't loading. Check the connection, then try again." : (message ?? "The video stopped loading.")
+    }
+
+    // ------------------------------------------------------------ watchdog --
+
+    /** Every second while [item] is the player's: notices when it waits and nothing arrives. */
+    private func startWatchdog(_ item: AVPlayerItem) {
+        watchdog?.cancel()
+        waitStart = nil
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled, self.player.currentItem === item else { return }
+                self.checkWaiting(item)
+            }
+        }
+    }
+
+    /**
+     * Waiting to play (at the start, or after a jump) with nothing more
+     * loaded for 10 seconds counts as stuck: AVPlayer would wait for ever.
+     * A slow network that brings something in keeps waiting.
+     */
+    private func checkWaiting(_ item: AVPlayerItem) {
+        let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate && player.reasonForWaitingToPlay != .noItemToPlay
+        // On AirPlay the TV loads the video itself: nothing to judge here.
+        guard waiting, error == nil, !playingOffline, !player.isExternalPlaybackActive, item.status != .failed else {
+            waitStart = nil
+            return
+        }
+        let loaded = item.loadedTimeRanges.reduce(0.0) { $0 + $1.timeRangeValue.duration.seconds }
+        let now = Date()
+        guard let since = waitStart, let progress = waitProgress else {
+            waitStart = now
+            waitProgress = now
+            waitLoaded = loaded
+            return
+        }
+        if loaded > waitLoaded + 0.2 {
+            waitLoaded = loaded
+            waitProgress = now
+        }
+        // Nothing new for 10 s, or a minute of waiting however it goes.
+        if now.timeIntervalSince(progress) >= 10 || now.timeIntervalSince(since) >= 60 {
+            waitStart = nil
+            recover(nil, stalled: true)
+        }
     }
 
     private func tick(_ seconds: Double) {

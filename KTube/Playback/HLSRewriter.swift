@@ -112,3 +112,28 @@ final class HLSRewriter: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sen
         task?.cancel()
     }
 }
+
+/**
+ * Where a video plays from, in the order they're tried: when one fails, or
+ * stops loading, the player goes on with the next from where it was.
+ */
+enum StreamSource: Int, Comparable {
+    /** YouTube's plain files, through playlists made on the phone (FilesPlayback). */
+    case files
+    /** YouTube's HLS playlist, with the size to start on first (HLSRewriter). */
+    case hls
+    /** YouTube's HLS playlist as it is. */
+    case plainHLS
+
+    static func < (a: StreamSource, b: StreamSource) -> Bool { a.rawValue < b.rawValue }
+
+    /** The one to try after this, for a stream that has (or hasn't) an HLS playlist. */
+    func next(hasHLS: Bool) -> StreamSource? {
+        guard hasHLS else { return nil }
+        switch self {
+        case .files: return .hls
+        case .hls: return .plainHLS
+        case .plainHLS: return nil
+        }
+    }
+}

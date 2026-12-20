@@ -39,10 +39,20 @@ jobs:
       - name: Release log
         run: python3 .github/scripts/release-log.py
 
+      # Files shaped like YouTube's, served with byte ranges, for the test
+      # that plays through FilesPlayback in AVPlayer and jumps to minute 10.
+      - name: Test files for the files player
+        if: github.ref != 'refs/heads/main'
+        continue-on-error: true
+        run: .github/scripts/dash-files.sh "$RUNNER_TEMP/dash"
+
       - name: Core tests
         id: tests
         continue-on-error: true
-        run: swift test --package-path KTubeCore 2>&1 | tee tests.log | grep -E "error:|failed|passed|Executed" ; exit ${PIPESTATUS[0]}
+        env:
+          KTUBE_DASH_DIR: ${{ runner.temp }}/dash
+          KTUBE_DASH_BASE: http://127.0.0.1:8765
+        run: swift test --package-path KTubeCore 2>&1 | tee tests.log | grep -E "^dash|error:|failed|passed|Executed" ; exit ${PIPESTATUS[0]}
         shell: bash
 
       - name: YouTube from this runner (for information)

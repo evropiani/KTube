@@ -84,6 +84,10 @@ final class ShortsModel {
     @ObservationIgnored private var captionsFor: String?
     @ObservationIgnored private var scrollSerial = 0
     @ObservationIgnored private let launch: ShortsLaunch?
+    /** Watches the Short on screen: when it waits and nothing arrives, it's opened another way. */
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
+    /** Loads the Shorts either side once the one on screen has started. */
+    @ObservationIgnored private var neighbourTask: Task<Void, Never>?
 
     /** [launch] nil: the Shorts tab's own feed. */
     init(launch: ShortsLaunch? = nil) {
@@ -234,8 +238,21 @@ final class ShortsModel {
             if slot.player.currentTime().seconds > 0.05 { slot.player.seek(to: .zero) }
             slot.player.currentItem?.preferredForwardBufferDuration = Self.preloadBuffer
         }
-        arrange(around: id)
+        // The Short on screen loads first, with the network to itself; the
+        // ones either side once it plays (or after a moment, if it's slow).
+        arrange(around: id, neighbours: false)
         if let slot = slots[id] { play(slot) }
+        watch(id)
+        neighbourTask?.cancel()
+        neighbourTask = Task { [weak self] in
+            for _ in 0..<25 {
+                guard let self, !Task.isCancelled, self.currentId == id else { return }
+                if self.ready { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard let self, !Task.isCancelled, self.currentId == id, self.active else { return }
+            self.arrange(around: id, neighbours: true)
+        }
         prefetchDetails(around: id)
         if let index = videos.firstIndex(where: { $0.id == id }), index >= videos.count - 4 {
             Task { await loadMore() }
@@ -253,8 +270,12 @@ final class ShortsModel {
     /** How much of a Short loaded ahead is fetched before it's on screen. */
     private static let preloadBuffer: TimeInterval = 3
 
-    /** Keeps players for the Short on screen, the one before and the next one or two; frees the rest. */
-    private func arrange(around id: String) {
+    /**
+     * Keeps players for the Short on screen, the one before and the next one
+     * or two; frees the rest. Without [neighbours], only the one on screen
+     * gets a player now; the others get their stream links.
+     */
+    private func arrange(around id: String, neighbours: Bool) {
         guard let index = videos.firstIndex(where: { $0.id == id }) else {
             if slots[id] == nil, errors[id] == nil { prepare(id) }
             return
@@ -264,17 +285,22 @@ final class ShortsModel {
         for step in 1...ahead { if let next = videos[safe: index + step]?.id { wanted.append(next) } }
         if let previous = videos[safe: index - 1]?.id { wanted.append(previous) }
         for key in Array(slots.keys) where !wanted.contains(key) { drop(key) }
-        for key in wanted where slots[key] == nil && errors[key] == nil { prepare(key) }
+        if slots[id] == nil, errors[id] == nil { prepare(id) }
         // One more ahead: only its stream links, so its player starts quickly too.
-        if let further = videos[safe: index + ahead + 1]?.id, streams[further] == nil {
-            Task { _ = try? await stream(further) }
+        var linksOnly: [String] = neighbours ? [] : Array(wanted.dropFirst())
+        if let further = videos[safe: index + ahead + 1]?.id { linksOnly.append(further) }
+        for key in linksOnly where streams[key] == nil && errors[key] == nil {
+            Task { _ = try? await stream(key) }
         }
+        guard neighbours else { return }
+        for key in wanted where slots[key] == nil && errors[key] == nil { prepare(key) }
     }
 
-    private func prepare(_ id: String, plain: Bool = false, retried: Bool = false) {
+    private func prepare(_ id: String, source: StreamSource = .files, retried: Bool = false, resumeAt: Double? = nil) {
         let slot = ShortSlot(id: id)
-        slot.plain = plain
+        slot.source = source
         slot.retried = retried
+        slot.resumeAt = resumeAt
         slots[id] = slot
         slot.task = Task { [weak self] in await self?.load(slot) }
     }
@@ -290,12 +316,17 @@ final class ShortsModel {
         do {
             let info = try await stream(id)
             guard !Task.isCancelled, slots[id] === slot else { return }
-            let item = try makeItem(info, plain: slot.plain)
+            let (item, used) = try makeItem(info, source: slot.source)
+            slot.source = used
             item.preferredForwardBufferDuration = id == currentId ? 0 : Self.preloadBuffer
             item.startsOnFirstEligibleVariant = true
             if info.duration > 0 { slot.duration = info.duration }
             observe(item, in: slot)
             slot.player.replaceCurrentItem(with: item)
+            if let resume = slot.resumeAt {
+                // Opened again after it stopped loading: from where it was.
+                slot.player.seek(to: CMTime(seconds: resume, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600)) { _ in }
+            }
             prepared.insert(id)
             if id == currentId {
                 if duration == 0 { duration = slot.duration }
@@ -316,19 +347,26 @@ final class ShortsModel {
         return AppModel.shared.metered ? settings.cellularQuality : settings.quality
     }
 
-    private func makeItem(_ info: StreamInfo, plain: Bool) throws -> AVPlayerItem {
+    /** The item for [source] (or the next one, when the video can't be played from it), and the source used. */
+    private func makeItem(_ info: StreamInfo, source: StreamSource) throws -> (AVPlayerItem, StreamSource) {
         let agent = info.client.streamUserAgent
+        let q = quality
+        // Start as sharp as the setting allows (Auto: 1080p, 720p on mobile data);
+        // a fixed setting is also the most it may climb to.
+        let start = q == .auto ? (AppModel.shared.metered ? 720 : 1080) : q.rawValue
+        let cap = q == .auto ? nil : q.rawValue
+        // YouTube's plain files (up to 1080p); sharper, as asked, is YouTube's HLS.
+        if source == .files, q.rawValue <= 1080 || info.hlsURL == nil,
+           let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: cap) {
+            return (AVPlayerItem(asset: asset), .files)
+        }
         if let hls = info.hlsURL {
-            if plain { return AVPlayerItem(asset: HLSRewriter.plainAsset(for: hls, userAgent: agent)) }
-            let q = quality
-            // Start as sharp as the setting allows (Auto: 1080p, 720p on mobile data);
-            // a fixed setting is also the most it may climb to.
-            let start = q == .auto ? (AppModel.shared.metered ? 720 : 1080) : q.rawValue
-            let asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, dropAbove: q == .auto ? nil : q.rawValue, audio: AppModel.shared.settings.settings.audioPreference, userAgent: agent)
-            return AVPlayerItem(asset: asset)
+            if source == .plainHLS { return (AVPlayerItem(asset: HLSRewriter.plainAsset(for: hls, userAgent: agent)), .plainHLS) }
+            let asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, dropAbove: cap, audio: AppModel.shared.settings.settings.audioPreference, userAgent: agent)
+            return (AVPlayerItem(asset: asset), .hls)
         }
         if let muxed = info.bestMuxed {
-            return AVPlayerItem(asset: HLSRewriter.plainAsset(for: muxed.url, userAgent: agent))
+            return (AVPlayerItem(asset: HLSRewriter.plainAsset(for: muxed.url, userAgent: agent)), .plainHLS)
         }
         throw PlayerError.unplayable(InnerTubeError.withheld)
     }
@@ -407,26 +445,73 @@ final class ShortsModel {
         scrollRequest = ScrollRequest(id: id, serial: scrollSerial)
     }
 
-    private func failed(_ id: String, slot: ShortSlot, message: String?) {
+    /**
+     * A Short failed, or stopped loading ([stalled]): it's opened again
+     * with fresh links if they've expired, else from the next source, else
+     * with fresh links once; after that it says so, with Try Again.
+     */
+    private func failed(_ id: String, slot: ShortSlot, message: String?, stalled: Bool = false) {
         guard slots[id] === slot else { return }
-        let rewritten = HLSRewriter.isRewritten(slot.player.currentItem)
+        let info = streams[id]
+        let expired = (info?.expiresAt ?? .distantFuture) < Date().addingTimeInterval(60)
+        let position = slot.player.currentTime().seconds
+        let resume = position.isFinite && position > 1 ? position : nil
         drop(id)
-        if rewritten, !slot.plain {
-            // Played as YouTube sent it, without KTube's reordering.
-            prepare(id, plain: true, retried: slot.retried)
+        if !expired, let next = slot.source.next(hasHLS: info?.hlsURL != nil) {
+            prepare(id, source: next, retried: slot.retried, resumeAt: resume)
         } else if !slot.retried {
             // Fresh links, checked again before they're trusted.
             streams[id] = nil
             Task {
                 await AppModel.shared.api.distrustStreams()
-                prepare(id, plain: slot.plain, retried: true)
+                // Opened again meanwhile (a swipe back): that one carries on.
+                guard slots[id] == nil, errors[id] == nil else { return }
+                prepare(id, retried: true, resumeAt: resume)
                 if id == currentId { show(id) }
             }
             return
+        } else if stalled {
+            errors[id] = "This Short isn't loading. Check the connection, then try again."
         } else {
             errors[id] = (message ?? "").contains("403") ? InnerTubeError.withheld : "This Short stopped loading."
         }
         if id == currentId { show(id) }
+    }
+
+    /**
+     * While [id] is on screen: if it waits to play and nothing more loads
+     * for 8 seconds, AVPlayer would wait for ever, so it's opened another
+     * way (see failed). A slow network that brings something in keeps waiting.
+     */
+    private func watch(_ id: String) {
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            var loadedBefore = -1.0
+            var still = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled, self.currentId == id, self.active else { return }
+                guard let slot = self.slots[id], self.errors[id] == nil, !self.paused,
+                      slot.player.timeControlStatus == .waitingToPlayAtSpecifiedRate, let item = slot.player.currentItem, item.status != .failed else {
+                    // Playing, paused (by hand, or by a call), or its links still coming: nothing to do.
+                    still = 0
+                    loadedBefore = -1
+                    continue
+                }
+                let loaded = item.loadedTimeRanges.reduce(0.0) { $0 + $1.timeRangeValue.duration.seconds }
+                if loaded > loadedBefore + 0.2 {
+                    loadedBefore = loaded
+                    still = 0
+                } else {
+                    still += 1
+                }
+                if still >= 8 {
+                    still = 0
+                    loadedBefore = -1
+                    self.failed(id, slot: slot, message: nil, stalled: true)
+                }
+            }
+        }
     }
 
     private func tick(_ id: String, slot: ShortSlot, time: CMTime) {
@@ -491,6 +576,8 @@ final class ShortsModel {
     }
 
     private func stopPlayback() {
+        watchdog?.cancel()
+        neighbourTask?.cancel()
         for key in Array(slots.keys) { drop(key) }
         ready = false
         time = 0
@@ -707,10 +794,12 @@ final class ShortSlot {
     var endObserver: NSObjectProtocol?
     var timeObserver: Any?
     var duration: Double = 0
-    /** KTube's reordered playlist failed once: YouTube's own link is used. */
-    var plain = false
+    /** Where it plays from: the files first, then YouTube's HLS (see StreamSource). */
+    var source: StreamSource = .files
     /** Fresh links were fetched once already. */
     var retried = false
+    /** Opened again after it stopped loading: where to carry on. */
+    var resumeAt: Double?
 
     init(id: String) {
         self.id = id

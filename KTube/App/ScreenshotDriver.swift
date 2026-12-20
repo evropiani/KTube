@@ -175,6 +175,7 @@ enum ScreenshotDriver {
             "aspect=\(String(format: "%.2f", Double(player.videoAspect)))",
             "hls=\(player.stream?.hlsURL != nil)",
             "rewritten=\(HLSRewriter.isRewritten(player.player.currentItem))",
+            "files=\(FilesPlayback.isFiles(player.player.currentItem))",
             "size=\(Int(player.player.currentItem?.presentationSize.width ?? 0))x\(Int(player.player.currentItem?.presentationSize.height ?? 0))",
             "bitrate=\(Int((player.player.currentItem?.accessLog()?.events.last?.indicatedBitrate ?? 0) / 1000))k",
             "client=\(player.stream?.client.name ?? "-")",

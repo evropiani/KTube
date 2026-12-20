@@ -16,6 +16,23 @@ struct WhatsNewItem: Identifiable {
 @MainActor
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.8.2": [
+            WhatsNewItem(
+                icon: "play.square.stack",
+                title: "Shorts that start",
+                text: "Shorts that used to spin for ever now play. KTube plays them from YouTube's plain video files and switches to YouTube's own stream only when that doesn't work. If a Short still won't load, it says so, with a Try Again button."
+            ),
+            WhatsNewItem(
+                icon: "forward.end",
+                title: "Jumping ahead works",
+                text: "Skip to minute 10 and KTube fetches just that part of the video. If it doesn't go on, KTube opens it again from there by itself."
+            ),
+            WhatsNewItem(
+                icon: "bolt",
+                title: "Faster loading",
+                text: "The Short on screen loads first, with the connection to itself; the next ones load once it plays. Videos play in up to 1080p this way. 1440p and 4K, picked in the quality menu, use YouTube's own stream."
+            ),
+        ],
         "1.8.1": [
             WhatsNewItem(
                 icon: "arrow.up.left.and.arrow.down.right",
