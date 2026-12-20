@@ -88,6 +88,8 @@ final class ShortsModel {
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     /** Loads the Shorts either side once the one on screen has started. */
     @ObservationIgnored private var neighbourTask: Task<Void, Never>?
+    /** When the Short on screen came on screen (for the playback log). */
+    @ObservationIgnored private var shownAt = Date()
 
     /** [launch] nil: the Shorts tab's own feed. */
     init(launch: ShortsLaunch? = nil) {
@@ -216,6 +218,7 @@ final class ShortsModel {
         guard let id else { return }
         if currentId != id {
             currentId = id
+            shownAt = Date()
             ready = false
             paused = false
             boosted = false
@@ -314,10 +317,14 @@ final class ShortsModel {
     private func load(_ slot: ShortSlot) async {
         let id = slot.id
         do {
+            let cached = streams[id] != nil
             let info = try await stream(id)
             guard !Task.isCancelled, slots[id] === slot else { return }
             let (item, used) = try makeItem(info, source: slot.source)
             slot.source = used
+            let links = cached ? "links kept" : "YouTube answered as \(info.client.name) in \(PlaybackLog.ms(since: slot.opened))"
+            let from = used == .files ? "the files" : used == .hls ? "YouTube's HLS" : "YouTube's HLS as it is"
+            log("Short \(id)\(id == currentId ? "" : " (next)"): \(links), plays from \(from)\(slot.retried ? ", fresh links" : "")")
             item.preferredForwardBufferDuration = id == currentId ? 0 : Self.preloadBuffer
             item.startsOnFirstEligibleVariant = true
             if info.duration > 0 { slot.duration = info.duration }
@@ -336,6 +343,7 @@ final class ShortsModel {
             }
         } catch {
             guard !Task.isCancelled, slots[id] === slot else { return }
+            log("Short \(id): can't play: \(error.localizedDescription)")
             errors[id] = error.localizedDescription
         }
     }
@@ -393,10 +401,19 @@ final class ShortsModel {
             let playing = player.timeControlStatus == .playing
             Task { @MainActor in
                 guard let self, let slot, playing, self.currentId == id, self.slots[id] === slot else { return }
+                if !slot.played {
+                    slot.played = true
+                    self.log("Short \(id): playing after \(PlaybackLog.ms(since: max(slot.opened, self.shownAt)))")
+                }
                 self.ready = true
                 self.record(id)
             }
         })
+        slot.errorObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.newErrorLogEntryNotification, object: item, queue: .main) { [weak self] _ in
+            guard let event = item.errorLog()?.events.last else { return }
+            let text = "Short \(id) player: \(event.errorStatusCode) \(event.errorDomain) \(event.errorComment ?? "") (\(PlaybackLog.describe(event.uri)))"
+            MainActor.assumeIsolated { self?.log(text) }
+        }
         slot.endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self, weak slot] _ in
             MainActor.assumeIsolated {
                 guard let slot else { return }
@@ -454,12 +471,15 @@ final class ShortsModel {
         guard slots[id] === slot else { return }
         let info = streams[id]
         let expired = (info?.expiresAt ?? .distantFuture) < Date().addingTimeInterval(60)
-        let position = slot.player.currentTime().seconds
+        let position = slot.seekTarget ?? slot.player.currentTime().seconds
         let resume = position.isFinite && position > 1 ? position : nil
+        log("Short \(id): \(stalled ? "nothing loaded for 8 s" : "failed: \(message ?? "-")")")
         drop(id)
         if !expired, let next = slot.source.next(hasHLS: info?.hlsURL != nil) {
+            log("Short \(id): opening again from \(next == .hls ? "YouTube's HLS" : "YouTube's HLS as it is")")
             prepare(id, source: next, retried: slot.retried, resumeAt: resume)
         } else if !slot.retried {
+            log("Short \(id): opening again with fresh links")
             // Fresh links, checked again before they're trusted.
             streams[id] = nil
             Task {
@@ -471,11 +491,17 @@ final class ShortsModel {
             }
             return
         } else if stalled {
+            log("Short \(id): gave up")
             errors[id] = "This Short isn't loading. Check the connection, then try again."
         } else {
+            log("Short \(id): gave up")
             errors[id] = (message ?? "").contains("403") ? InnerTubeError.withheld : "This Short stopped loading."
         }
         if id == currentId { show(id) }
+    }
+
+    private func log(_ text: String) {
+        PlaybackLog.shared.add(text)
     }
 
     /**
@@ -608,10 +634,20 @@ final class ShortsModel {
     }
 
     func seek(to fraction: Double) {
-        guard duration > 0, let player = currentPlayer else { return }
-        let target = CMTime(seconds: max(0, min(duration - 0.1, fraction * duration)), preferredTimescale: 600)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        time = target.seconds
+        guard duration > 0, let id = currentId, let slot = slots[id] else { return }
+        let player = slot.player
+        let seconds = max(0, min(duration - 0.1, fraction * duration))
+        let target = CMTime(seconds: seconds, preferredTimescale: 600)
+        let loaded = player.currentItem?.loadedTimeRanges.contains { $0.timeRangeValue.containsTime(target) } ?? false
+        if !loaded { log("Short \(id): jump to \(Format.clock(seconds)), outside the loaded part") }
+        // If it stalls there, it's opened again at the jump, not where it was.
+        slot.seekTarget = seconds
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak slot] done in
+            Task { @MainActor in
+                if done, slot?.seekTarget == seconds { slot?.seekTarget = nil }
+            }
+        }
+        time = seconds
     }
 
     // --------------------------------------------------------- the menu --
@@ -800,6 +836,12 @@ final class ShortSlot {
     var retried = false
     /** Opened again after it stopped loading: where to carry on. */
     var resumeAt: Double?
+    /** When its links were asked for, and whether it has played (for the playback log). */
+    let opened = Date()
+    var played = false
+    var errorObserver: NSObjectProtocol?
+    /** A jump that hasn't finished yet. */
+    var seekTarget: Double?
 
     init(id: String) {
         self.id = id
@@ -812,7 +854,9 @@ final class ShortSlot {
         task?.cancel()
         observations = []
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let errorObserver { NotificationCenter.default.removeObserver(errorObserver) }
         if let timeObserver { player.removeTimeObserver(timeObserver) }
+        errorObserver = nil
         endObserver = nil
         timeObserver = nil
         player.pause()

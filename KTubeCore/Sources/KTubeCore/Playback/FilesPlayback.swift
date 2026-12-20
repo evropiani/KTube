@@ -150,6 +150,8 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
         Task.detached { [weak self] in
             guard let self else { return }
             var result: Result<String, Error> = .failure(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotParseResponse, userInfo: [NSLocalizedDescriptionKey: "The video's index couldn't be read."]))
+            let began = Date()
+            var note = ""
             for attempt in 0..<2 {
                 do {
                     var request = URLRequest(url: format.url)
@@ -157,6 +159,7 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
                     request.setValue("bytes=\(index.lowerBound)-\(index.upperBound)", forHTTPHeaderField: "Range")
                     let (data, response) = try await self.session.data(for: request)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    note = "answer \(status), \(data.count) bytes"
                     guard status == 206 || status == 200 else {
                         result = .failure(NSError(domain: NSURLErrorDomain, code: status == 403 ? NSURLErrorNoPermissionsToReadFile : NSURLErrorBadServerResponse, userInfo: [NSLocalizedDescriptionKey: "YouTube answered \(status)."]))
                         if status == 403 { break }
@@ -166,13 +169,19 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
                     let bytes = status == 200 ? data.subdata(in: Int(index.lowerBound)..<min(data.count, Int(index.upperBound) + 1)) : data
                     if let segments = DashHLS.segments(index: bytes, start: index.lowerBound), !segments.isEmpty {
                         result = .success(DashHLS.mediaPlaylist(url: format.url, initRange: initRange, segments: segments))
+                        note += ", \(segments.count) pieces"
+                    } else {
+                        note += ", no index in it"
                     }
                     break
                 } catch {
                     result = .failure(error)
+                    note = "\((error as NSError).domain) \((error as NSError).code)"
                     if attempt == 0 { continue }
                 }
             }
+            let ms = Int(Date().timeIntervalSince(began) * 1000)
+            PlaybackEvents.shared.note("files: itag \(itag) index: \(note), \(ms) ms")
             self.finish(key, result)
         }
     }

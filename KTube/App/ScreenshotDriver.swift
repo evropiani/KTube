@@ -1,4 +1,5 @@
 #if DEBUG
+import AVFoundation
 import Foundation
 import SwiftUI
 import UIKit
@@ -125,6 +126,28 @@ enum ScreenshotDriver {
                 case "playersettings":
                     model.ui.playerSettingsOpen = true
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
+                case "jump":
+                    // A jump far past what has loaded (the test video is 3:33), against YouTube itself.
+                    let loaded = player.player.currentItem?.loadedTimeRanges.last.map { Int(($0.timeRangeValue.start + $0.timeRangeValue.duration).seconds) } ?? -1
+                    let asked = Date()
+                    player.seek(to: 180)
+                    var landed = false
+                    for _ in 0..<120 {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        if player.player.timeControlStatus == .playing, player.player.currentTime().seconds > 180.3 { landed = true; break }
+                    }
+                    let took = Int(Date().timeIntervalSince(asked) * 1000)
+                    note += " loadedTo=\(loaded) jump=180 \(landed ? "playing after \(took) ms" : "stuck") at=\(Int(player.player.currentTime().seconds)) bar=\(Int(player.time)) error=\(player.error ?? "-")"
+                    player.showControls(autoHide: false)
+                case "playbacklog":
+                    // Settings → About KTube → Playback log, after this and the earlier screens played.
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    let sheet = UIHostingController(rootView: PlaybackLogSheet())
+                    UIApplication.shared.connectedScenes
+                        .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                        .first?.rootViewController?.present(sheet, animated: false)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    note += "\n" + PlaybackLog.shared.report
                 case "fullscreen":
                     player.enterFullscreen()
                     try? await Task.sleep(nanoseconds: 3_000_000_000)

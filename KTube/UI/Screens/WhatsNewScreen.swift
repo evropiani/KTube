@@ -16,6 +16,18 @@ struct WhatsNewItem: Identifiable {
 @MainActor
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.8.3": [
+            WhatsNewItem(
+                icon: "forward.end",
+                title: "Jumps that stay put",
+                text: "Jump far ahead, past what has loaded, and the bar stays at the jump. If nothing comes in for a few seconds, KTube opens the video again right there with fresh links, instead of going back to where it was."
+            ),
+            WhatsNewItem(
+                icon: "list.bullet.rectangle",
+                title: "Playback log",
+                text: "Settings → About KTube → Playback log shows how videos and Shorts started, jumps, and what failed. When something doesn't play, copy it and send it. It holds no addresses and nothing about your account."
+            ),
+        ],
         "1.8.2": [
             WhatsNewItem(
                 icon: "play.square.stack",

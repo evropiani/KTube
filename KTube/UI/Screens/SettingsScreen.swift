@@ -460,6 +460,7 @@ private struct PrivacyPoint: View {
 
 private struct AboutSettings: View {
     @Environment(\.theme) private var theme
+    @State private var logOpen = false
 
     var body: some View {
         let c = theme.colors
@@ -490,9 +491,76 @@ private struct AboutSettings: View {
             }
         }
         Section {
+            Button {
+                logOpen = true
+            } label: {
+                HStack {
+                    Label("Playback log", systemImage: "list.bullet.rectangle")
+                    Spacer()
+                    Text("\(PlaybackLog.shared.lines.count)").foregroundStyle(c.ink3)
+                }
+            }
+            .sheet(isPresented: $logOpen) { PlaybackLogSheet() }
+        } footer: {
+            Footnote(text: "What playback did lately: how videos started, jumps, and what failed. Copy it and send it when something doesn't play. It holds no addresses and nothing about your account.")
+        }
+        Section {
             Link(destination: URL(string: "https://sponsor.ajay.app")!) { Label("SponsorBlock", systemImage: "forward.frame") }
         } footer: {
             Footnote(text: "KTube isn't made by or connected with YouTube or Google. YouTube is a trademark of Google LLC.")
         }
+    }
+}
+
+/** The playback log, to read, copy or clear. */
+struct PlaybackLogSheet: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        let c = theme.colors
+        let log = PlaybackLog.shared
+        NavigationStack {
+            ScrollView {
+                Text(log.lines.isEmpty ? "Nothing yet. Play a video or a Short, then come back." : log.report)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(log.lines.isEmpty ? c.ink3 : c.ink)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+            }
+            .defaultScrollAnchor(.bottom)
+            .background(c.background)
+            .navigationTitle("Playback log")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button(role: .destructive) {
+                        log.clear()
+                    } label: {
+                        Label("Clear", systemImage: "trash")
+                    }
+                    .disabled(log.lines.isEmpty)
+                    Spacer()
+                    Button {
+                        UIPasteboard.general.string = log.report
+                        withAnimation(.easeOut(duration: 0.25)) { copied = true }
+                        Task {
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            withAnimation(.easeOut(duration: 0.25)) { copied = false }
+                        }
+                    } label: {
+                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .disabled(log.lines.isEmpty)
+                }
+            }
+        }
+        .tint(c.accent)
     }
 }

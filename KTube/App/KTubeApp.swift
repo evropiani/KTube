@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // Before anything this launch writes, so a first start can be told from an update.
         WhatsNew.noteLaunch()
         _ = AppModel.shared
+        // Listens for the core's playback notes from the start.
+        _ = PlaybackLog.shared
         #if DEBUG
         ScreenshotDriver.start()
         #endif

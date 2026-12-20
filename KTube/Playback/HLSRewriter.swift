@@ -81,10 +81,12 @@ final class HLSRewriter: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sen
                 self.lock.withLock { _ = self.tasks.removeValue(forKey: key) }
                 guard !loadingRequest.isCancelled, !loadingRequest.isFinished else { return }
                 if let error {
+                    PlaybackEvents.shared.note("HLS playlist: \((error as NSError).domain) \((error as NSError).code)")
                     loadingRequest.finishLoading(with: error)
                     return
                 }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status != 200 { PlaybackEvents.shared.note("HLS playlist: answer \(status)") }
                 guard status == 200, let data else {
                     loadingRequest.finishLoading(with: NSError(domain: NSURLErrorDomain, code: status == 403 ? NSURLErrorNoPermissionsToReadFile : NSURLErrorBadServerResponse, userInfo: [NSLocalizedDescriptionKey: "YouTube answered \(status)."]))
                     return

@@ -105,6 +105,17 @@ final class PlayerModel {
     @ObservationIgnored private var waitStart: Date?
     @ObservationIgnored private var waitLoaded: Double = 0
     @ObservationIgnored private var waitProgress: Date?
+    /** A jump not yet playing: where to, when, and whether it left what was loaded. */
+    @ObservationIgnored private var seekTarget: Double?
+    @ObservationIgnored private var seekStarted = Date()
+    @ObservationIgnored private var seekOutside = false
+    /** Fresh links were fetched once already for a jump that didn't load. */
+    @ObservationIgnored private var seekRefreshed = false
+    @ObservationIgnored private var seekSerial = 0
+    /** When the video playing was opened, for the playback log. */
+    @ObservationIgnored private var openedAt = Date()
+    @ObservationIgnored private var errorLogObserver: NSObjectProtocol?
+    @ObservationIgnored private var lastLogged = ""
     @ObservationIgnored private var played: [String] = []
     @ObservationIgnored private var deviceTurnedLandscape = false
     /** The picture is really moving: not paused, and not waiting to load. */
@@ -171,6 +182,10 @@ final class PlayerModel {
         source = .files
         stalls = 0
         waitStart = nil
+        seekTarget = nil
+        seekRefreshed = false
+        openedAt = Date()
+        log("▶ \(item.id) \(item.title.prefix(40))")
         boosted = false
         zoomToFill = false
         lastRecorded = -100
@@ -212,7 +227,13 @@ final class PlayerModel {
         playingOffline = false
         do {
             let info: StreamInfo
-            if let reuse, reuse.videoId == item.id { info = reuse } else { info = try await model.api.player(item.id) }
+            if let reuse, reuse.videoId == item.id {
+                info = reuse
+            } else {
+                let asked = Date()
+                info = try await model.api.player(item.id)
+                log("\(item.id): YouTube answered as \(info.client.name) in \(PlaybackLog.ms(since: asked)); files \(DashHLS.choice(info) != nil ? "yes" : "no"), HLS \(info.hlsURL != nil ? "yes" : "no")")
+            }
             guard !Task.isCancelled else { return }
             guard info.isPlayable, info.hasStreams else {
                 throw PlayerError.unplayable(info.reason ?? "This video can't be played.")
@@ -234,6 +255,7 @@ final class PlayerModel {
             guard !Task.isCancelled else { return }
             loading = false
             self.error = error.localizedDescription
+            log("\(item.id): can't play: \(error.localizedDescription)")
             updateNowPlaying()
         }
     }
@@ -262,6 +284,7 @@ final class PlayerModel {
         if source == .files {
             // The files go up to 1080p (H.264); sharper, as asked, is YouTube's HLS.
             if q.rawValue <= 1080 || info.hlsURL == nil, let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start) {
+                log("\(info.videoId): plays from the files, starting at \(start)p")
                 let item = AVPlayerItem(asset: asset)
                 item.preferredForwardBufferDuration = 0
                 item.startsOnFirstEligibleVariant = true
@@ -277,6 +300,7 @@ final class PlayerModel {
             } else {
                 asset = HLSRewriter.shared.asset(for: hls, maxShortSide: start, audio: model.settings.settings.audioPreference, userAgent: agent)
             }
+            log("\(info.videoId): plays from YouTube's HLS\(source == .plainHLS ? " as it is" : ", starting at \(start)p")")
             let item = AVPlayerItem(asset: asset)
             item.preferredForwardBufferDuration = 0
             item.startsOnFirstEligibleVariant = true
@@ -315,6 +339,7 @@ final class PlayerModel {
             let target = CMTime(seconds: position, preferredTimescale: 600)
             player.seek(to: target, toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
             time = position
+            if seekTarget != nil { seekTarget = position }
         }
         try? AVAudioSession.sharedInstance().setActive(true)
         player.defaultRate = Float(speed)
@@ -393,11 +418,48 @@ final class PlayerModel {
     func seek(to seconds: Double, precise: Bool = true) {
         let upper = duration > 0 ? duration : seconds
         let target = max(0, min(seconds, upper))
+        // Outside what's loaded, the jump has to fetch: watched (see checkWaiting).
+        let loaded = player.currentItem?.loadedTimeRanges.map(\.timeRangeValue) ?? []
+        let inside = loaded.contains { $0.start.seconds - 0.5 <= target && target < ($0.start + $0.duration).seconds - 0.5 }
+        if !inside {
+            log("\(video?.id ?? "-"): jump from \(Format.clock(time)) to \(Format.clock(target)), outside the loaded part")
+        }
+        seekTarget = target
+        seekOutside = !inside
+        seekStarted = Date()
+        waitStart = nil
         time = target
         ended = false
         let tolerance = precise ? CMTime.zero : CMTime(seconds: 2, preferredTimescale: 600)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
+        seekSerial += 1
+        let serial = seekSerial
+        let item = player.currentItem
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
+            DispatchQueue.main.async { self?.seekDone(serial, item: item, finished: finished) }
+        }
         updateNowPlaying()
+    }
+
+    /**
+     * AVPlayer gave up on a jump (it then goes on where it was): one that
+     * left what was loaded is opened again at the jump (see jumpStuck).
+     */
+    private func seekDone(_ serial: Int, item: AVPlayerItem?, finished: Bool) {
+        guard serial == seekSerial, let item, player.currentItem === item, let target = seekTarget else { return }
+        if finished {
+            // Where it landed (a loose jump lands near): what the bar and a reopen go by.
+            let landed = item.currentTime().seconds
+            if landed.isFinite, abs(landed - target) < 5 { seekTarget = landed }
+            if !seekOutside { seekTarget = nil }
+            return
+        }
+        log("\(video?.id ?? "-"): the jump to \(Format.clock(target)) didn't finish")
+        if seekOutside, item.status != .failed {
+            seekOutside = false
+            jumpStuck()
+        } else {
+            seekTarget = nil
+        }
     }
 
     func seek(by delta: Double) {
@@ -929,6 +991,7 @@ final class PlayerModel {
                 // pause): the controls fade by themselves. Waiting to load counts as playing
                 // for isPlaying, so this goes by the moment it really plays.
                 if playing, !wasRolling { self.scheduleHide(true, after: self.firstRoll ? 2.5 : 3.5) }
+                if playing, self.firstRoll { self.log("\(self.video?.id ?? "-"): playing after \(PlaybackLog.ms(since: self.openedAt))") }
                 if playing { self.firstRoll = false }
                 if !self.isPlaying { self.showControls(autoHide: false) }
                 self.updateNowPlaying()
@@ -962,6 +1025,12 @@ final class PlayerModel {
 
     private func observe(_ item: AVPlayerItem) {
         itemObservations = []
+        if let errorLogObserver { NotificationCenter.default.removeObserver(errorLogObserver) }
+        errorLogObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.newErrorLogEntryNotification, object: item, queue: .main) { [weak self] _ in
+            guard let event = item.errorLog()?.events.last else { return }
+            let text = "player: \(event.errorStatusCode) \(event.errorDomain) \(event.errorComment ?? "") (\(PlaybackLog.describe(event.uri)))"
+            MainActor.assumeIsolated { self?.log(text) }
+        }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.finished() }
@@ -1004,6 +1073,8 @@ final class PlayerModel {
     }
 
     private func itemFailed(_ message: String?) {
+        let detail = (player.currentItem?.error as NSError?).map { "\($0.domain) \($0.code)" } ?? ""
+        log("\(video?.id ?? "-"): failed: \(message ?? "-") \(detail)")
         recover(message, stalled: false)
     }
 
@@ -1018,9 +1089,11 @@ final class PlayerModel {
             return
         }
         if stalled { stalls += 1 }
-        let position = time
+        // A jump that didn't load carries on at the jump, not where it was.
+        let position = seekTarget ?? time
         let expired = (stream?.expiresAt ?? .distantFuture) < Date().addingTimeInterval(60)
         if !expired, let stream, let next = source.next(hasHLS: stream.hlsURL != nil) {
+            log("\(video.id): opening again at \(Format.clock(position)) from \(next == .hls ? "YouTube's HLS" : "YouTube's HLS as it is")")
             source = next
             reload(video, at: position, reuse: stream)
             return
@@ -1029,6 +1102,7 @@ final class PlayerModel {
         if !retried {
             retried = true
             source = .files
+            log("\(video.id): opening again at \(Format.clock(position)) with fresh links")
             loadTask?.cancel()
             watchdog?.cancel()
             waitStart = nil
@@ -1041,6 +1115,39 @@ final class PlayerModel {
         watchdog?.cancel()
         player.pause()
         error = stalled ? "The video isn't loading. Check the connection, then try again." : (message ?? "The video stopped loading.")
+        log("\(video.id): gave up: \(error ?? "-")")
+    }
+
+    /**
+     * A jump outside the loaded part brought nothing in 6 seconds. YouTube's
+     * servers sometimes hold back a part far from what was fetched with the
+     * same links: fresh links, from the jump, once; after that as any stall.
+     */
+    private func jumpStuck() {
+        guard let video, let target = seekTarget else { return }
+        if !seekRefreshed {
+            seekRefreshed = true
+            log("\(video.id): the jump to \(Format.clock(target)) brought nothing in 6 s; fresh links")
+            loadTask?.cancel()
+            watchdog?.cancel()
+            waitStart = nil
+            loadTask = Task {
+                await model.api.distrustStreams()
+                await load(video, playlistId: queue?.id, startAt: target)
+            }
+            return
+        }
+        log("\(video.id): the jump to \(Format.clock(target)) still brought nothing")
+        recover(nil, stalled: true)
+    }
+
+    // ------------------------------------------------------------ the log --
+
+    /** A line in the playback log (Settings → About KTube); repeats are left out. */
+    private func log(_ text: String) {
+        guard text != lastLogged else { return }
+        lastLogged = text
+        PlaybackLog.shared.add(text)
     }
 
     // ------------------------------------------------------------ watchdog --
@@ -1082,15 +1189,36 @@ final class PlayerModel {
             waitLoaded = loaded
             waitProgress = now
         }
+        // A jump out of what was loaded, with nothing new for 6 s.
+        if seekTarget != nil, seekOutside, now.timeIntervalSince(progress) >= 6, now.timeIntervalSince(seekStarted) >= 6 {
+            waitStart = nil
+            seekOutside = false
+            jumpStuck()
+            return
+        }
         // Nothing new for 10 s, or a minute of waiting however it goes.
         if now.timeIntervalSince(progress) >= 10 || now.timeIntervalSince(since) >= 60 {
             waitStart = nil
+            log("\(video?.id ?? "-"): waited \(Int(now.timeIntervalSince(since))) s at \(Format.clock(seekTarget ?? time)) with nothing new (\(String(format: "%.1f", loaded)) s loaded)")
             recover(nil, stalled: true)
         }
     }
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite, player.currentItem != nil else { return }
+        if let target = seekTarget {
+            if abs(seconds - target) < 2, player.timeControlStatus == .playing {
+                if seekOutside || seekRefreshed || stalls > 0 {
+                    log("\(video?.id ?? "-"): playing at \(Format.clock(target)) \(PlaybackLog.ms(since: seekStarted)) after the jump")
+                }
+                seekTarget = nil
+                seekOutside = false
+            } else if abs(seconds - target) >= 2 {
+                // Still on its way: the bar stays at the jump (for 20 s at most).
+                if Date().timeIntervalSince(seekStarted) < 20 { return }
+                seekTarget = nil
+            }
+        }
         if !(player.currentItem?.seekableTimeRanges.isEmpty ?? true) || seconds > 0 {
             time = seconds
         }
