@@ -155,6 +155,8 @@ struct FeedList<Header: View>: View {
     /** Changes when the list should go back to its top (its tab tapped again). */
     var scrollToTop = 0
     @ViewBuilder var header: Header
+    /** Where the list was when landscape full screen began. */
+    @State private var place = PlaceKeeper()
 
     var body: some View {
         let shown = visibleItems(feed.items, settings: theme.settings)
@@ -181,11 +183,19 @@ struct FeedList<Header: View>: View {
                     }
                 }
             }
+            .scrollTargetLayout()
             .padding(.bottom, 24)
-            #if DEBUG
-            .background(ScrollProbe(name: probeName))
-            #endif
+            .background(ScrollFinder { scroll in
+                place.scroll = scroll
+                PlaceKeeper.register(place)
+                #if DEBUG
+                if !probeName.isEmpty { ScreenshotDriver.places[probeName] = ScreenshotDriver.WeakPlace(place) }
+                #endif
+            })
         }
+        // Which row is at the top, for PlaceKeeper. Kept out of the view's state:
+        // the list doesn't redraw as rows pass.
+        .scrollPosition(id: Binding(get: { place.topId }, set: { place.topId = $0 }))
         // Pulled down: the load runs in a task of its own. SwiftUI cancels the
         // pull's own task as soon as the list redraws (the load marks it
         // loading), which cancelled YouTube's answer and left the feed as it was.
@@ -193,6 +203,7 @@ struct FeedList<Header: View>: View {
         .onChange(of: scrollToTop) { _, _ in
             withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("feed-top", anchor: .top) }
         }
+        .onAppear { place.proxy = proxy }
         }
         .task { await feed.loadIfNeeded() }
     }

@@ -106,8 +106,11 @@ struct MainUI: View {
                     }
                 }
                 .frame(width: kept?.width, height: kept?.height)
-                .onChange(of: geo.size, initial: true) { _, size in
-                    if size.height > size.width, !keyboardOpen { uprightSize = size }
+                .onChange(of: geo.size, initial: true) { old, size in
+                    guard size.height > size.width else { return }
+                    if !keyboardOpen { uprightSize = size }
+                    // Upright again after landscape full screen: the lists go back to their places.
+                    if old.width > old.height { PlaceKeeper.restoreAll() }
                 }
             }
             .environment(\.horizontalSizeClass, phone ? .compact : widthClass)

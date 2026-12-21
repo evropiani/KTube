@@ -979,6 +979,8 @@ final class PlayerModel {
         deviceTurnedLandscape = UIDevice.current.orientation.isLandscape
         showControls()
         guard isPhone, videoAspect > 1.05, !upright else { return }
+        // The pages under the video turn too: their lists remember their places.
+        PlaceKeeper.holdAll()
         AppDelegate.lock(orientation)
         Task {
             try? await Task.sleep(nanoseconds: 600_000_000)

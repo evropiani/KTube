@@ -18,12 +18,12 @@ enum ScreenshotDriver {
     /** "homescrollold": the pages turn with landscape full screen as before 1.8.5, to compare. */
     static var keepOff = false
 
-    /** Lists' UIKit scroll views, by the name ScrollProbe was given. */
-    static var scrolls: [String: WeakScroll] = [:]
+    /** Lists' places (their scroll views and top rows), by their scrollProbeName. */
+    static var places: [String: WeakPlace] = [:]
 
-    final class WeakScroll {
-        weak var view: UIScrollView?
-        init(_ view: UIScrollView) { self.view = view }
+    final class WeakPlace {
+        weak var place: PlaceKeeper?
+        init(_ place: PlaceKeeper) { self.place = place }
     }
 
     static func start() {
@@ -197,28 +197,36 @@ enum ScreenshotDriver {
     }
 
     /**
-     * Home scrolled down, a video opened, landscape full screen and back, then
-     * the mini player: Home should still be where it was.
+     * Home scrolled down by hand, a video opened, landscape full screen and
+     * back, then the mini player: Home should still be where it was.
      */
     private static func homeScroll() async -> String {
         let model = AppModel.shared
         let player = model.player
-        var found: UIScrollView?
+        var found: (PlaceKeeper, UIScrollView)?
         for _ in 0..<100 {
-            if let view = scrolls["home"]?.view, view.contentSize.height > view.bounds.height * 4 {
-                found = view
+            if let place = places["home"]?.place, let view = place.scroll, view.contentSize.height > view.bounds.height * 4 {
+                found = (place, view)
                 break
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
-        guard let scroll = found else {
-            return "keep=\(!keepOff) home list not found or short: content=\(Int(scrolls["home"]?.view?.contentSize.height ?? -1))"
+        guard let found else {
+            return "keep=\(!keepOff) home list not found or short: content=\(Int(places["home"]?.place?.scroll?.contentSize.height ?? -1))"
         }
+        let (place, scroll) = found
         try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // A swipe at a time, so every row on the way is laid out, as with a finger.
         let target = min(2400, scroll.contentSize.height - scroll.bounds.height - 100)
-        scroll.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+        var y: CGFloat = 0
+        while y < target {
+            y = min(target, y + 180)
+            scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            try? await Task.sleep(nanoseconds: 70_000_000)
+        }
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         let before = scroll.contentOffset.y
+        let topBefore = place.topId ?? "-"
         let content = scroll.contentSize.height
         model.play(testVideo)
         try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -231,18 +239,20 @@ enum ScreenshotDriver {
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         player.minimize()
         try? await Task.sleep(nanoseconds: 2_000_000_000)
-        let now = scrolls["home"]?.view
+        let now = places["home"]?.place?.scroll
         let after = now?.contentOffset.y ?? -1
+        let topAfter = place.topId ?? "-"
         return [
             "keep=\(!keepOff)",
-            "before=\(Int(before))",
+            "before=\(Int(before)) top=\(topBefore)",
             "landscape=\(Int(wide))",
             "window=\(Int(window.width))x\(Int(window.height))",
             "list=\(Int(list.width))x\(Int(list.height))",
-            "after=\(Int(after))",
+            "after=\(Int(after)) top=\(topAfter)",
             "content=\(Int(content))->\(Int(now?.contentSize.height ?? -1))",
             "same-list=\(now === scroll)",
-            "kept=\(now === scroll && abs(after - before) < 2)",
+            "same-video=\(topBefore == topAfter)",
+            "kept=\(now === scroll && topBefore == topAfter && abs(after - before) < 2)",
         ].joined(separator: " ")
     }
 
@@ -323,34 +333,6 @@ enum ScreenshotDriver {
     private static func mark(_ screen: String, _ note: String) {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try? note.write(to: docs.appendingPathComponent("ktube-ready-\(screen)"), atomically: true, encoding: .utf8)
-    }
-}
-
-/** Finds a list's UIKit scroll view, so the check can scroll it and read where it is. */
-struct ScrollProbe: UIViewRepresentable {
-    let name: String
-
-    func makeUIView(context: Context) -> Finder {
-        let view = Finder()
-        view.name = name
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ view: Finder, context: Context) {
-        view.name = name
-    }
-
-    final class Finder: UIView {
-        var name = ""
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard window != nil, !name.isEmpty else { return }
-            var view = superview
-            while let current = view, !(current is UIScrollView) { view = current.superview }
-            if let scroll = view as? UIScrollView { ScreenshotDriver.scrolls[name] = ScreenshotDriver.WeakScroll(scroll) }
-        }
     }
 }
 
