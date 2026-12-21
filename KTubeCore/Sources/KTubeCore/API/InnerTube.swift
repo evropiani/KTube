@@ -263,11 +263,31 @@ public actor InnerTube {
     /**
      * The streams of a video: HLS from the Vision Pro app's player, or from
      * YouTube's iPhone apps when it isn't given them, or files as a last resort.
+     * When YouTube checks whether the network is a bot,
+     * it's asked again a few times over about 20 seconds (with a fresh
+     * visitor id each time) before giving up: in December's logs the
+     * check passed within a minute.
      */
     public func player(_ videoId: String) async throws -> StreamInfo {
+        var waits: [UInt64] = [2, 5, 10]
+        while true {
+            do {
+                return try await playerOnce(videoId)
+            } catch InnerTubeError.unplayable(InnerTubeError.botCheck) where !waits.isEmpty {
+                let wait = waits.removeFirst()
+                PlaybackEvents.shared.note("\(videoId): YouTube is checking whether this network is a bot; asking again in \(wait) s")
+                try await Task.sleep(nanoseconds: wait * 1_000_000_000)
+            }
+        }
+    }
+
+    private func playerOnce(_ videoId: String) async throws -> StreamInfo {
         // The first client's answer says best why a video won't play; the fallbacks often only say "unavailable".
         var firstError: Error?
         var lastError: Error = InnerTubeError.empty
+        // An answer with streams none of which plays here: the next client is asked,
+        // and this is what's said if none does better.
+        var unplayable: StreamInfo?
         for client in [ClientProfile.visionOS, .iosProducer, .ios, .androidVR] {
             do {
                 var body: [String: Any] = [
@@ -278,6 +298,11 @@ public actor InnerTube {
                 ]
                 let json = try await post("player", body, client: client, signedIn: false)
                 let info = PlayerParser.parse(json, client: client)
+                if info.isPlayable, info.hasStreams, !info.playableHere {
+                    if unplayable == nil { unplayable = info }
+                    PlaybackEvents.shared.note("\(videoId): YouTube answered as \(client.name) with nothing that plays here (\(info.formats.count) formats, no HLS); asking the next")
+                    continue
+                }
                 if info.isPlayable, info.hasStreams {
                     if info.isLive { return info }
                     // YouTube may refuse the streams it just listed (403), to some
@@ -306,7 +331,10 @@ public actor InnerTube {
             }
         }
         let error = firstError ?? lastError
-        if error.localizedDescription.lowercased().contains("not a bot") {
+        let botCheck = error.localizedDescription.lowercased().contains("not a bot")
+        // Nothing playable anywhere, but no bot check either: that answer, so the player says why.
+        if let unplayable, !botCheck { return unplayable }
+        if botCheck {
             // A bot check is tied to the visitor id and the network: the next try gets a fresh id.
             // Signing in wouldn't help, since playback never uses the account, so don't suggest it.
             playbackVisitor = nil

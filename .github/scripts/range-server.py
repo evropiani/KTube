@@ -3,6 +3,7 @@ import http.server
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -12,6 +13,13 @@ THROTTLE = os.environ.get('KTUBE_THROTTLE') == '1'
 LOG = os.environ.get('KTUBE_SERVER_LOG')
 
 
+# /hang/<file>: the first request for that file waits 12 s before it
+# answers; /stall/<file>: the first sends half, then stops for 12 s. Every
+# later request answers at once (for KTube's loader test).
+SEEN = set()
+SEEN_LOCK = threading.Lock()
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -19,7 +27,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         began = time.time()
         parsed = urllib.parse.urlparse(self.path)
-        path = self.translate_path(parsed.path)
+        trick = None
+        url_path = parsed.path
+        for name in ('hang', 'stall'):
+            if url_path.startswith(f'/{name}/'):
+                trick = name
+                url_path = url_path[len(name) + 1:]
+        if trick:
+            key = (trick, url_path)
+            with SEEN_LOCK:
+                first = key not in SEEN
+                SEEN.add(key)
+            if not first:
+                trick = None
+        if trick == 'hang':
+            time.sleep(12)
+        path = self.translate_path(url_path)
         if not os.path.isfile(path):
             return self.send_error(404)
         size = os.path.getsize(path)
@@ -51,6 +74,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     chunk = f.read(min(left, 1 << 15))
                     if not chunk:
                         break
+                    if trick == 'stall' and sent + len(chunk) > (end - start + 1) // 2:
+                        self.wfile.flush()
+                        time.sleep(12)
+                        trick = None
                     self.wfile.write(chunk)
                     sent += len(chunk)
                     left -= len(chunk)

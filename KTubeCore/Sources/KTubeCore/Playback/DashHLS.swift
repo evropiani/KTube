@@ -235,6 +235,41 @@ public enum DashHLS {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /**
+     * The same playlist for KTube's own loader: the header and each piece
+     * have an address of their own under [folder] ("137/init.mp4",
+     * "137/0.mp4", ...), relative to the playlist's.
+     */
+    public static func localMediaPlaylist(folder: String, segments: [Segment]) -> String {
+        let target = Int((segments.map(\.duration).max() ?? 5).rounded(.up))
+        var lines = [
+            "#EXTM3U",
+            "#EXT-X-VERSION:7",
+            "#EXT-X-TARGETDURATION:\(max(1, target))",
+            "#EXT-X-MEDIA-SEQUENCE:0",
+            "#EXT-X-PLAYLIST-TYPE:VOD",
+            "#EXT-X-INDEPENDENT-SEGMENTS",
+            "#EXT-X-MAP:URI=\"\(folder)/init.mp4\"",
+        ]
+        lines.reserveCapacity(lines.count + segments.count * 2 + 1)
+        for (n, s) in segments.enumerated() {
+            lines.append("#EXTINF:\(String(format: "%.3f", s.duration)),")
+            lines.append("\(folder)/\(n).mp4")
+        }
+        lines.append("#EXT-X-ENDLIST")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /** The piece playing at [seconds]. */
+    public static func piece(at seconds: Double, in segments: [Segment]) -> Int {
+        var end = 0.0
+        for (n, s) in segments.enumerated() {
+            end += s.duration
+            if seconds < end { return n }
+        }
+        return max(0, segments.count - 1)
+    }
+
     // -------------------------------------------------------------- sizes --
 
     /** One size a video can play at, with what it needs, sound included (bits per second). */

@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ = AppModel.shared
         // Listens for the core's playback notes from the start.
         _ = PlaybackLog.shared
+        // KTube's loader for the video pieces, ready before the first video.
+        FilesPlayback.shared.startServer()
         #if DEBUG
         ScreenshotDriver.start()
         #endif

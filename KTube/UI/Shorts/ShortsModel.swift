@@ -299,9 +299,10 @@ final class ShortsModel {
         for key in wanted where slots[key] == nil && errors[key] == nil { prepare(key) }
     }
 
-    private func prepare(_ id: String, source: StreamSource = .files, retried: Bool = false, resumeAt: Double? = nil) {
+    private func prepare(_ id: String, source: StreamSource = .files, direct: Bool = false, retried: Bool = false, resumeAt: Double? = nil) {
         let slot = ShortSlot(id: id)
         slot.source = source
+        slot.direct = direct
         slot.retried = retried
         slot.resumeAt = resumeAt
         slots[id] = slot
@@ -320,11 +321,12 @@ final class ShortsModel {
             let cached = streams[id] != nil
             let info = try await stream(id)
             guard !Task.isCancelled, slots[id] === slot else { return }
-            let (item, used) = try makeItem(info, source: slot.source)
+            let (item, used) = try makeItem(info, source: slot.source, direct: slot.direct, from: slot.resumeAt ?? 0)
             slot.source = used
             let links = cached ? "links kept" : "YouTube answered as \(info.client.name) in \(PlaybackLog.ms(since: slot.opened))"
             let why = used == .files ? "" : DashHLS.whyNot(info).map { " (files: \($0))" } ?? ""
-            let from = (used == .files ? "the files" : used == .hls ? "YouTube's HLS" : "YouTube's HLS as it is") + why
+            let files = FilesPlayback.isServed(item) ? "the files through KTube's loader" : "the files straight from YouTube"
+            let from = (used == .files ? files : used == .hls ? "YouTube's HLS" : "YouTube's HLS as it is") + why
             log("Short \(id)\(id == currentId ? "" : " (next)"): \(links), plays from \(from)\(slot.retried ? ", fresh links" : "")")
             item.preferredForwardBufferDuration = id == currentId ? 0 : Self.preloadBuffer
             item.startsOnFirstEligibleVariant = true
@@ -357,7 +359,7 @@ final class ShortsModel {
     }
 
     /** The item for [source] (or the next one, when the video can't be played from it), and the source used. */
-    private func makeItem(_ info: StreamInfo, source: StreamSource) throws -> (AVPlayerItem, StreamSource) {
+    private func makeItem(_ info: StreamInfo, source: StreamSource, direct: Bool, from: Double) throws -> (AVPlayerItem, StreamSource) {
         let agent = info.client.streamUserAgent
         let q = quality
         let metered = AppModel.shared.metered
@@ -376,7 +378,7 @@ final class ShortsModel {
         }
         // YouTube's plain files (up to 1080p); sharper, as asked, is YouTube's HLS.
         if source == .files, q.rawValue <= 1080 || info.hlsURL == nil,
-           let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: cap, dropBelow: lowest, audio: AppModel.shared.settings.settings.audioPreference) {
+           let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: cap, dropBelow: lowest, audio: AppModel.shared.settings.settings.audioPreference, from: from, direct: direct) {
             return (AVPlayerItem(asset: asset), .files)
         }
         if let hls = info.hlsURL {
@@ -485,8 +487,13 @@ final class ShortsModel {
         let position = slot.seekTarget ?? slot.player.currentTime().seconds
         let resume = position.isFinite && position > 1 ? position : nil
         log("Short \(id): \(stalled ? "nothing loaded for 8 s" : "failed: \(message ?? "-")")")
+        let served = FilesPlayback.isServed(slot.player.currentItem)
         drop(id)
-        if !expired, let next = slot.source.next(hasHLS: info?.hlsURL != nil) {
+        if !expired, slot.source == .files, !slot.direct, served {
+            // Through KTube's loader first; then the same files straight from YouTube.
+            log("Short \(id): opening again from the files straight from YouTube")
+            prepare(id, source: .files, direct: true, retried: slot.retried, resumeAt: resume)
+        } else if !expired, let next = slot.source.next(hasHLS: info?.hlsURL != nil) {
             log("Short \(id): opening again from \(next == .hls ? "YouTube's HLS" : "YouTube's HLS as it is")")
             prepare(id, source: next, retried: slot.retried, resumeAt: resume)
         } else if !slot.retried {
@@ -567,7 +574,10 @@ final class ShortsModel {
         // Now and then, what the player measured while loading: where the next video starts (see NetworkSpeed).
         if let item = slot.player.currentItem, Date().timeIntervalSince(slot.speedChecked) >= 5 {
             slot.speedChecked = Date()
-            if let measured = NetworkSpeed.measured(item, after: slot.measuredUpTo) {
+            if FilesPlayback.isServed(item) {
+                // The player only sees the phone serving it: the loader measures the network.
+                if let speed = FilesPlayback.shared.loaderSpeed { NetworkSpeed.shared.note(speed, metered: AppModel.shared.metered) }
+            } else if let measured = NetworkSpeed.measured(item, after: slot.measuredUpTo) {
                 slot.measuredUpTo = (measured.events, measured.bytes)
                 NetworkSpeed.shared.note(measured.speed, metered: AppModel.shared.metered)
             }
@@ -851,6 +861,8 @@ final class ShortSlot {
     var duration: Double = 0
     /** Where it plays from: the files first, then YouTube's HLS (see StreamSource). */
     var source: StreamSource = .files
+    /** The files straight from YouTube, not through KTube's loader (it failed for this Short). */
+    var direct = false
     /** Fresh links were fetched once already. */
     var retried = false
     /** Opened again after it stopped loading: where to carry on. */

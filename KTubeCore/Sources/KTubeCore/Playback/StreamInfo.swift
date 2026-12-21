@@ -187,6 +187,14 @@ public struct StreamInfo: Sendable {
         return (video, appleAudioFormats.first)
     }
 
+    /**
+     * Something of it plays in KTube: YouTube's HLS, the plain files
+     * (DashHLS), or a picture file that plays on an iPhone.
+     */
+    public var playableHere: Bool {
+        hlsURL != nil || DashHLS.choice(self) != nil || !appleVideoFormats.isEmpty
+    }
+
     /** The best Apple-playable muxed file (for players that can't combine tracks). */
     public var bestMuxed: StreamFormat? {
         appleVideoFormats.first { $0.isMuxed }

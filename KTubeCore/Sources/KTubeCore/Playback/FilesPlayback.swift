@@ -1,17 +1,26 @@
 #if canImport(AVFoundation)
 import AVFoundation
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /**
  * Plays a video from YouTube's plain files (see DashHLS): AVPlayer gets a
- * master playlist made on the phone under a scheme of KTube's own, and asks
- * here for each size's playlist, which is made from that file's index (one
- * small byte range, fetched once). The pieces themselves are byte ranges
- * AVPlayer fetches from YouTube as usual.
+ * master playlist made on the phone, and each size's playlist is made from
+ * that file's index (one small byte range, fetched once).
  *
- * AirPlay can't follow a scheme of KTube's own: what's sent to a TV uses
- * YouTube's HLS link as it is. A dubbed video's languages are the master's
- * audio choices, one playlist each (named by DashHLS.key).
+ * Normally everything comes from KTube's own loader through a small web
+ * server on the phone (LocalServer, PieceLoader): the pieces are fetched a
+ * few ahead, in parallel, and sent again when YouTube's server is slow to
+ * answer, and the player only ever waits on the phone. When that server
+ * isn't running (or a video failed through it), the playlists come through
+ * a resource loader under a scheme of KTube's own and AVPlayer fetches the
+ * pieces from YouTube as byte ranges itself.
+ *
+ * AirPlay can't reach either: what's sent to a TV uses YouTube's HLS link as
+ * it is. A dubbed video's languages are the master's audio choices, one
+ * playlist each (named by DashHLS.key).
  */
 public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     public static let shared = FilesPlayback()
@@ -22,18 +31,37 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
         let formats: [String: StreamFormat]
         let userAgent: String
         let created: Date
+        /** Played through the loader on the phone (else straight from YouTube). */
+        let local: Bool
+    }
+
+    struct Index: Sendable {
+        let initRange: ClosedRange<Int64>
+        let segments: [DashHLS.Segment]
     }
 
     private let queue = DispatchQueue(label: "ktube.files-playback")
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
-    /** Playlists made already, by "token/itag". */
-    private var playlists: [String: String] = [:]
-    /** Requests waiting for a playlist being made. */
-    private var waiting: [String: [AVAssetResourceLoadingRequest]] = [:]
+    /** Each file's index, fetched once, by "token/key". */
+    private var indexes: [String: Task<Index, Error>] = [:]
     private let session = FilesPlayback.makeSession()
     /** For the same request again when the first hangs: its own connections. */
     private let spare = FilesPlayback.makeSession()
+    let loader = PieceLoader()
+    private var server: LocalServer!
+
+    override init() {
+        super.init()
+        server = LocalServer { [weak self] request in
+            await self?.serve(request) ?? .status(404)
+        }
+        #if canImport(UIKit)
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.server.check()
+        }
+        #endif
+    }
 
     private static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
@@ -44,51 +72,218 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
         return URLSession(configuration: config)
     }
 
+    /** Starts the loader's server on the phone (at launch, so it's ready by the first video). */
+    public func startServer() {
+        server.start()
+    }
+
+    /** The loader's server is listening. */
+    public var serverReady: Bool { server.port != nil }
+
+    /** How fast the loader's pieces came in lately (bits per second). */
+    public var loaderSpeed: Double? { loader.meter.bitsPerSecond() }
+
     /**
      * An asset playing [info] from its files, starting on the biggest size
      * up to [maxShortSide] (nil: 1080p), without the sizes above [dropAbove]
      * and below [dropBelow] if given; [single]: that size only. A dubbed
-     * video starts in the language [audio] asks for. Nil when the video can't
-     * be played this way.
+     * video starts in the language [audio] asks for. Through the loader on
+     * the phone, fetching ahead from [from] seconds, unless [direct] or the
+     * loader isn't running. Nil when the video can't be played this way.
      */
-    public func asset(for info: StreamInfo, maxShortSide: Int?, dropAbove: Int? = nil, dropBelow: Int? = nil, single: Bool = false, audio: HLSMaster.AudioPreference = .original) -> AVURLAsset? {
+    public func asset(for info: StreamInfo, maxShortSide: Int?, dropAbove: Int? = nil, dropBelow: Int? = nil, single: Bool = false, audio: HLSMaster.AudioPreference = .original, from: Double = 0, direct: Bool = false) -> AVURLAsset? {
         guard let choice = DashHLS.choice(info) else { return nil }
+        let port = direct ? nil : server.port
+        let local = port != nil
         let token = UUID().uuidString.lowercased()
         var formats: [String: StreamFormat] = [:]
         for f in choice.videos + choice.audios { formats[DashHLS.key(f, in: choice)] = f }
         let master = DashHLS.masterPlaylist(choice, maxShortSide: maxShortSide, dropAbove: dropAbove, dropBelow: dropBelow, single: single, audio: audio) { f in
-            "\(Self.scheme)://local/\(token)/\(DashHLS.key(f, in: choice)).m3u8"
+            // The loader's playlists sit next to the master; the others under KTube's scheme.
+            local ? "\(DashHLS.key(f, in: choice)).m3u8" : "\(Self.scheme)://local/\(token)/\(DashHLS.key(f, in: choice)).m3u8"
         }
         let agent = info.client.streamUserAgent
+        var gone: Set<String> = []
         lock.withLock {
             // Links last hours; only the latest few are worth keeping.
             if entries.count > 48 {
-                let old = entries.sorted { $0.value.created < $1.value.created }.prefix(entries.count - 32).map(\.key)
-                for key in old {
-                    entries[key] = nil
-                    playlists = playlists.filter { !$0.key.hasPrefix(key + "/") }
-                }
+                gone = Set(entries.sorted { $0.value.created < $1.value.created }.prefix(entries.count - 32).map(\.key))
+                for key in gone { entries[key] = nil }
+                indexes = indexes.filter { !gone.contains(String($0.key.prefix { $0 != "/" })) }
             }
-            entries[token] = Entry(master: master, formats: formats, userAgent: agent, created: Date())
+            entries[token] = Entry(master: master, formats: formats, userAgent: agent, created: Date(), local: local)
         }
-        // The first size's playlist and the audio's are made at once, before AVPlayer asks.
-        if let first = DashHLS.variantURIs(master).first, let itag = Self.itag(first) {
-            prepare(token: token, itag: itag)
+        if !gone.isEmpty { loader.forget(tokens: gone) }
+        // The first size's playlist and the audio's are made at once, before AVPlayer asks,
+        // and through the loader their first pieces are fetched too.
+        let known = formats
+        var first: [String] = []
+        if let uri = DashHLS.variantURIs(master).first, let key = Self.itag(uri) { first.append(key) }
+        first.append(DashHLS.key(DashHLS.startAudio(choice, preference: audio), in: choice))
+        for key in first {
+            Task.detached { [weak self] in
+                guard let self, let index = try? await self.index(token: token, key: key), local,
+                      let format = known[key] else { return }
+                let n = DashHLS.piece(at: from, in: index.segments)
+                self.loader.warm(from: n, of: Self.source(format, key: key, agent: agent, index: index), token: token, key: key, count: 2)
+            }
         }
-        prepare(token: token, itag: DashHLS.key(DashHLS.startAudio(choice, preference: audio), in: choice))
+        if let port {
+            return AVURLAsset(url: URL(string: "http://127.0.0.1:\(port)/\(token)/master.m3u8")!)
+        }
         let url = URL(string: "\(Self.scheme)://local/\(token)/master.m3u8")!
         let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPUserAgentKey: agent])
         asset.resourceLoader.setDelegate(self, queue: queue)
         return asset
     }
 
+    /** The item plays from YouTube's files (through the loader or not). */
     public static func isFiles(_ item: AVPlayerItem?) -> Bool {
-        (item?.asset as? AVURLAsset)?.url.scheme == scheme
+        guard let url = (item?.asset as? AVURLAsset)?.url else { return false }
+        return url.scheme == scheme || isLocal(url)
+    }
+
+    /** The item plays through KTube's loader on the phone. */
+    public static func isServed(_ item: AVPlayerItem?) -> Bool {
+        guard let url = (item?.asset as? AVURLAsset)?.url else { return false }
+        return isLocal(url)
+    }
+
+    public static func isLocal(_ url: URL) -> Bool {
+        url.scheme == "http" && url.host == "127.0.0.1"
     }
 
     static func itag(_ uri: String) -> String? {
         guard let last = uri.split(separator: "/").last, last.hasSuffix(".m3u8") else { return nil }
         return String(last.dropLast(5))
+    }
+
+    private static func source(_ format: StreamFormat, key: String, agent: String, index: Index) -> PieceLoader.Source {
+        PieceLoader.Source(url: format.url, agent: agent, initRange: index.initRange, segments: index.segments, name: "itag \(key)")
+    }
+
+    // ------------------------------------------------------- the indexes --
+
+    /** A file's index (fetched once, shared by whoever asks meanwhile). */
+    func index(token: String, key: String) async throws -> Index {
+        let id = token + "/" + key
+        let task: Task<Index, Error> = try lock.withLock {
+            if let running = indexes[id] { return running }
+            guard let entry = entries[token], let format = entry.formats[key] else {
+                throw NSError(domain: NSURLErrorDomain, code: NSURLErrorFileDoesNotExist)
+            }
+            let agent = entry.userAgent
+            let local = entry.local
+            let task = Task { try await self.loadIndex(format, agent: agent, token: token, key: key, keepHeader: local) }
+            indexes[id] = task
+            return task
+        }
+        do {
+            return try await task.value
+        } catch {
+            // Asked again later, it's fetched again.
+            lock.withLock { if indexes[id] == task { indexes[id] = nil } }
+            throw error
+        }
+    }
+
+    private func loadIndex(_ format: StreamFormat, agent: String, token: String, key: String, keepHeader: Bool) async throws -> Index {
+        guard let indexRange = format.indexRange, let initRange = format.initRange else {
+            throw NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotParseResponse, userInfo: [NSLocalizedDescriptionKey: "The video has no index."])
+        }
+        // The header and the index sit side by side at the file's start: for
+        // the loader, one request brings both.
+        let low = min(initRange.lowerBound, indexRange.lowerBound)
+        let high = max(initRange.upperBound, indexRange.upperBound)
+        let together = keepHeader && high - low < 512 << 10
+        let range = together ? low...high : indexRange
+        var failure: Error = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotParseResponse, userInfo: [NSLocalizedDescriptionKey: "The video's index couldn't be read."])
+        var result: Index?
+        let began = Date()
+        var note = ""
+        for attempt in 0..<2 {
+            do {
+                var request = URLRequest(url: format.url)
+                request.setValue(agent, forHTTPHeaderField: "User-Agent")
+                request.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
+                // Some of these hang for seconds while the same request sent again answers.
+                let answer = try await Hedged.data(for: request, first: session, second: spare, after: 1.5)
+                let data = answer.data
+                let status = (answer.response as? HTTPURLResponse)?.statusCode ?? 0
+                note = "answer \(status)\(answer.second ? " to the second request" : ""), \(data.count) bytes"
+                guard status == 206 || status == 200 else {
+                    failure = NSError(domain: NSURLErrorDomain, code: status == 403 ? NSURLErrorNoPermissionsToReadFile : NSURLErrorBadServerResponse, userInfo: [NSLocalizedDescriptionKey: "YouTube answered \(status)."])
+                    if status == 403 { break }
+                    continue
+                }
+                // A 200 is the whole file from its start.
+                let base = status == 200 ? Int64(0) : range.lowerBound
+                func slice(_ r: ClosedRange<Int64>) -> Data? {
+                    let a = Int(r.lowerBound - base), b = Int(r.upperBound - base) + 1
+                    guard a >= 0, b <= data.count, a < b else { return nil }
+                    return data.subdata(in: a..<b)
+                }
+                if let bytes = slice(indexRange), let segments = DashHLS.segments(index: bytes, start: indexRange.lowerBound), !segments.isEmpty {
+                    result = Index(initRange: initRange, segments: segments)
+                    note += ", \(segments.count) pieces"
+                    if together, let header = slice(initRange) {
+                        loader.put(header, token: token, key: key, n: -1)
+                        note += " and the header"
+                    }
+                } else {
+                    note += ", no index in it"
+                }
+                break
+            } catch {
+                failure = error
+                note = "\((error as NSError).domain) \((error as NSError).code)"
+                if attempt == 0 { continue }
+            }
+        }
+        PlaybackEvents.shared.note("files: itag \(key) index: \(note), \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+        guard let result else { throw failure }
+        return result
+    }
+
+    // ------------------------------------------------- the loader's server --
+
+    private func serve(_ request: LocalServer.Request) async -> LocalServer.Response {
+        let parts = request.path.split(separator: "/").map(String.init)
+        guard parts.count >= 2, let entry = lock.withLock({ entries[parts[0]] }) else { return .status(404) }
+        let token = parts[0]
+        if parts.count == 2 {
+            if parts[1] == "master.m3u8" { return .playlist(entry.master) }
+            guard let key = Self.itag(parts[1]), entry.formats[key] != nil else { return .status(404) }
+            do {
+                let index = try await index(token: token, key: key)
+                return .playlist(DashHLS.localMediaPlaylist(folder: key, segments: index.segments))
+            } catch {
+                return .status(Self.status(error))
+            }
+        }
+        let key = parts[1]
+        guard parts.count == 3, let format = entry.formats[key] else { return .status(404) }
+        let name = parts[2]
+        guard let n = name == "init.mp4" ? -1 : (name.hasSuffix(".mp4") ? Int(name.dropLast(4)) : nil) else { return .status(404) }
+        do {
+            let index = try await index(token: token, key: key)
+            guard n < index.segments.count else { return .status(404) }
+            let audio = !format.hasVideo
+            let data = try await loader.piece(n, of: Self.source(format, key: key, agent: entry.userAgent, index: index), token: token, key: key, ahead: audio ? 3 : 4)
+            return LocalServer.Response(status: 200, type: audio ? "audio/mp4" : "video/mp4", body: data)
+        } catch {
+            return .status(Self.status(error))
+        }
+    }
+
+    private static func status(_ error: Error) -> Int {
+        if let failure = error as? PieceLoader.Failure { return failure.httpStatus }
+        switch (error as NSError).code {
+        case NSURLErrorNoPermissionsToReadFile: return 403
+        case NSURLErrorFileDoesNotExist: return 404
+        case NSURLErrorTimedOut: return 504
+        default: return 502
+        }
     }
 
     // ---------------------------------------------------- the resource loader --
@@ -105,31 +300,23 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
             respond(loadingRequest, entry.master)
             return true
         }
-        guard let itag = Self.itag(parts[1]), entry.formats[itag] != nil else {
+        guard let key = Self.itag(parts[1]), let format = entry.formats[key] else {
             loadingRequest.finishLoading(with: NSError(domain: NSURLErrorDomain, code: NSURLErrorFileDoesNotExist))
             return true
         }
-        let key = token + "/" + itag
-        // Checked and queued in one go, so a playlist finished in between isn't missed.
-        let made: String? = lock.withLock {
-            if let made = playlists[key] { return made }
-            waiting[key, default: []].append(loadingRequest)
-            return nil
-        }
-        if let made {
-            respond(loadingRequest, made)
-            return true
-        }
-        prepare(token: token, itag: itag)
-        return true
-    }
-
-    public func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
-        lock.withLock {
-            for (key, list) in waiting {
-                waiting[key] = list.filter { $0 !== loadingRequest }
+        Task {
+            do {
+                let index = try await self.index(token: token, key: key)
+                let text = DashHLS.mediaPlaylist(url: format.url, initRange: index.initRange, segments: index.segments)
+                self.queue.async { self.respond(loadingRequest, text) }
+            } catch {
+                self.queue.async {
+                    guard !loadingRequest.isCancelled, !loadingRequest.isFinished else { return }
+                    loadingRequest.finishLoading(with: error)
+                }
             }
         }
+        return true
     }
 
     private func respond(_ request: AVAssetResourceLoadingRequest, _ text: String) {
@@ -142,75 +329,6 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
         }
         request.dataRequest?.respond(with: body)
         request.finishLoading()
-    }
-
-    /** Makes a format's playlist (once): fetches its index, then answers whoever waits for it. */
-    private func prepare(token: String, itag: String) {
-        let key = token + "/" + itag
-        let start: (StreamFormat, String)? = lock.withLock {
-            guard playlists[key] == nil, !inflight.contains(key), let entry = entries[token], let format = entry.formats[itag] else { return nil }
-            inflight.insert(key)
-            return (format, entry.userAgent)
-        }
-        guard let start, let index = start.0.indexRange, let initRange = start.0.initRange else { return }
-        let (format, agent) = start
-        Task.detached { [weak self] in
-            guard let self else { return }
-            var result: Result<String, Error> = .failure(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotParseResponse, userInfo: [NSLocalizedDescriptionKey: "The video's index couldn't be read."]))
-            let began = Date()
-            var note = ""
-            for attempt in 0..<2 {
-                do {
-                    var request = URLRequest(url: format.url)
-                    request.setValue(agent, forHTTPHeaderField: "User-Agent")
-                    request.setValue("bytes=\(index.lowerBound)-\(index.upperBound)", forHTTPHeaderField: "Range")
-                    // Some of these hang for seconds while the same request sent again answers.
-                    let answer = try await Hedged.data(for: request, first: self.session, second: self.spare, after: 1.5)
-                    let (data, response) = (answer.data, answer.response)
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    note = "answer \(status)\(answer.second ? " to the second request" : ""), \(data.count) bytes"
-                    guard status == 206 || status == 200 else {
-                        result = .failure(NSError(domain: NSURLErrorDomain, code: status == 403 ? NSURLErrorNoPermissionsToReadFile : NSURLErrorBadServerResponse, userInfo: [NSLocalizedDescriptionKey: "YouTube answered \(status)."]))
-                        if status == 403 { break }
-                        continue
-                    }
-                    // A 200 is the whole file from its start: the index is at its own place in it.
-                    let bytes = status == 200 ? data.subdata(in: Int(index.lowerBound)..<min(data.count, Int(index.upperBound) + 1)) : data
-                    if let segments = DashHLS.segments(index: bytes, start: index.lowerBound), !segments.isEmpty {
-                        result = .success(DashHLS.mediaPlaylist(url: format.url, initRange: initRange, segments: segments))
-                        note += ", \(segments.count) pieces"
-                    } else {
-                        note += ", no index in it"
-                    }
-                    break
-                } catch {
-                    result = .failure(error)
-                    note = "\((error as NSError).domain) \((error as NSError).code)"
-                    if attempt == 0 { continue }
-                }
-            }
-            let ms = Int(Date().timeIntervalSince(began) * 1000)
-            PlaybackEvents.shared.note("files: itag \(itag) index: \(note), \(ms) ms")
-            self.finish(key, result)
-        }
-    }
-
-    private var inflight: Set<String> = []
-
-    private func finish(_ key: String, _ result: Result<String, Error>) {
-        let list: [AVAssetResourceLoadingRequest] = lock.withLock {
-            inflight.remove(key)
-            if case .success(let text) = result { playlists[key] = text }
-            return waiting.removeValue(forKey: key) ?? []
-        }
-        queue.async {
-            for request in list where !request.isCancelled && !request.isFinished {
-                switch result {
-                case .success(let text): self.respond(request, text)
-                case .failure(let error): request.finishLoading(with: error)
-                }
-            }
-        }
     }
 }
 

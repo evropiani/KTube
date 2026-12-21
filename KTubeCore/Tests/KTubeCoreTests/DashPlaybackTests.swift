@@ -29,11 +29,12 @@ final class DashPlaybackTests: XCTestCase {
         return nil
     }
 
-    func testPlaysAndJumpsToMinuteTen() async throws {
+    /** The test files as YouTube would list them, or nil when CI didn't make them. */
+    static func filesForTests() throws -> (formats: [StreamFormat], dir: String, base: String)? {
         let env = ProcessInfo.processInfo.environment
         guard let base = env["KTUBE_DASH_BASE"], let dir = env["KTUBE_DASH_DIR"],
               FileManager.default.fileExists(atPath: URL(fileURLWithPath: dir).appendingPathComponent("v720.mp4").path) else {
-            throw XCTSkip("no test files (KTUBE_DASH_DIR, KTUBE_DASH_BASE)")
+            return nil
         }
         func format(_ name: String, itag: Int, mime: String, codecs: String, w: Int?, h: Int?, bitrate: Int) throws -> StreamFormat {
             let data = try Data(contentsOf: URL(fileURLWithPath: dir).appendingPathComponent(name), options: .mappedIfSafe)
@@ -55,8 +56,26 @@ final class DashPlaybackTests: XCTestCase {
             try format("v720.mp4", itag: 136, mime: "video/mp4", codecs: "avc1.64001f", w: 1280, h: 720, bitrate: 1_600_000),
             try format("a.mp4", itag: 140, mime: "audio/mp4", codecs: "mp4a.40.2", w: nil, h: nil, bitrate: 130_000),
         ]
-        let info = StreamInfo(videoId: "test", duration: 700, formats: formats, client: .visionOS)
-        let asset = try XCTUnwrap(FilesPlayback.shared.asset(for: info, maxShortSide: 720))
+        return (formats, dir, base)
+    }
+
+    static func noFiles() -> XCTSkip { XCTSkip("no test files (KTUBE_DASH_DIR, KTUBE_DASH_BASE)") }
+
+    /** Waits until KTube's loader listens on the phone (here: this machine). */
+    static func loaderReady() async throws {
+        FilesPlayback.shared.startServer()
+        for _ in 0..<50 where !FilesPlayback.shared.serverReady {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertTrue(FilesPlayback.shared.serverReady, "the loader's server never listened")
+    }
+
+    /** Straight from the files, as when the loader isn't running. */
+    func testPlaysAndJumpsToMinuteTen() async throws {
+        guard let files = try Self.filesForTests() else { throw Self.noFiles() }
+        let info = StreamInfo(videoId: "test", duration: 700, formats: files.formats, client: .visionOS)
+        let asset = try XCTUnwrap(FilesPlayback.shared.asset(for: info, maxShortSide: 720, direct: true))
+        XCTAssertEqual(asset.url.scheme, FilesPlayback.scheme)
         let result = await Self.play(asset, seekTo: 600)
         print("dash result: first play \(result.first.map { "\($0) ms" } ?? "never"), after the jump \(result.afterSeek.map { "\($0) ms" } ?? "never"), size \(result.size), errors \(result.errors)")
         XCTAssertNotNil(result.first, "it never started")
@@ -64,6 +83,87 @@ final class DashPlaybackTests: XCTestCase {
         XCTAssertNotNil(result.afterSeek, "it never played after the jump")
         XCTAssertLessThan(result.afterSeek ?? .max, 8000)
         XCTAssertGreaterThan(result.position, 600)
+    }
+
+    /** Through KTube's loader and its server on 127.0.0.1. */
+    func testPlaysThroughTheLoaderAndJumps() async throws {
+        guard let files = try Self.filesForTests() else { throw Self.noFiles() }
+        try await Self.loaderReady()
+        let info = StreamInfo(videoId: "test", duration: 700, formats: files.formats, client: .visionOS)
+        let asset = try XCTUnwrap(FilesPlayback.shared.asset(for: info, maxShortSide: 720))
+        XCTAssertTrue(FilesPlayback.isLocal(asset.url), "not through the loader: \(asset.url)")
+        let result = await Self.play(asset, seekTo: 600)
+        print("dash loader result: first play \(result.first.map { "\($0) ms" } ?? "never"), after the jump \(result.afterSeek.map { "\($0) ms" } ?? "never"), size \(result.size), speed \(FilesPlayback.shared.loaderSpeed.map { "\(Int($0 / 1000)) kbit/s" } ?? "-"), errors \(result.errors)")
+        XCTAssertNotNil(result.first, "it never started")
+        XCTAssertLessThan(result.first ?? .max, 8000)
+        XCTAssertNotNil(result.afterSeek, "it never played after the jump")
+        XCTAssertLessThan(result.afterSeek ?? .max, 8000)
+        XCTAssertGreaterThan(result.position, 600)
+    }
+
+    /** The loader's server hands out the playlists, the header and the pieces byte for byte. */
+    func testLoaderServesTheFilesPieces() async throws {
+        guard let files = try Self.filesForTests() else { throw Self.noFiles() }
+        try await Self.loaderReady()
+        let info = StreamInfo(videoId: "test", duration: 700, formats: files.formats, client: .visionOS)
+        let asset = try XCTUnwrap(FilesPlayback.shared.asset(for: info, maxShortSide: 720))
+        let base = asset.url.deletingLastPathComponent()
+        func get(_ path: String, range: String? = nil) async throws -> (Data, Int) {
+            var request = URLRequest(url: base.appendingPathComponent(path))
+            if let range { request.setValue(range, forHTTPHeaderField: "Range") }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        let (master, masterStatus) = try await get("master.m3u8")
+        XCTAssertEqual(masterStatus, 200)
+        XCTAssertTrue(String(decoding: master, as: UTF8.self).contains("136.m3u8"))
+        let (playlist, _) = try await get("136.m3u8")
+        let text = String(decoding: playlist, as: UTF8.self)
+        XCTAssertTrue(text.contains("#EXT-X-MAP:URI=\"136/init.mp4\""), text.prefix(400).description)
+        XCTAssertTrue(text.contains("\n136/5.mp4\n"))
+
+        let file = try Data(contentsOf: URL(fileURLWithPath: files.dir).appendingPathComponent("v720.mp4"), options: .mappedIfSafe)
+        let format = files.formats[1]
+        let initRange = try XCTUnwrap(format.initRange)
+        let (header, _) = try await get("136/init.mp4")
+        XCTAssertEqual(header, file.subdata(in: Int(initRange.lowerBound)..<Int(initRange.upperBound + 1)))
+        let indexRange = try XCTUnwrap(format.indexRange)
+        let segments = try XCTUnwrap(DashHLS.segments(index: file.subdata(in: Int(indexRange.lowerBound)..<Int(indexRange.upperBound + 1)), start: indexRange.lowerBound))
+        let s = segments[5]
+        let expected = file.subdata(in: Int(s.offset)..<Int(s.offset + s.size))
+        let (piece, pieceStatus) = try await get("136/5.mp4")
+        XCTAssertEqual(pieceStatus, 200)
+        XCTAssertEqual(piece, expected)
+        let (part, partStatus) = try await get("136/5.mp4", range: "bytes=10-19")
+        XCTAssertEqual(partStatus, 206)
+        XCTAssertEqual(part, expected.subdata(in: 10..<20))
+        let (_, missing) = try await get("136/99999.mp4")
+        XCTAssertEqual(missing, 404)
+    }
+
+    /**
+     * A piece whose first request doesn't answer, or stops halfway, still
+     * comes in a few seconds: the loader sends it again (the test server
+     * holds the first request for each range 12 s).
+     */
+    func testLoaderSendsSlowPiecesAgain() async throws {
+        guard let files = try Self.filesForTests() else { throw Self.noFiles() }
+        let file = try Data(contentsOf: URL(fileURLWithPath: files.dir).appendingPathComponent("v720.mp4"), options: .mappedIfSafe)
+        let format = files.formats[1]
+        let initRange = try XCTUnwrap(format.initRange)
+        let indexRange = try XCTUnwrap(format.indexRange)
+        let segments = try XCTUnwrap(DashHLS.segments(index: file.subdata(in: Int(indexRange.lowerBound)..<Int(indexRange.upperBound + 1)), start: indexRange.lowerBound))
+        let loader = PieceLoader()
+        for (trick, n) in [("hang", 7), ("stall", 8)] {
+            let source = PieceLoader.Source(url: URL(string: "\(files.base)/\(trick)/v720.mp4")!, agent: "KTube test", initRange: initRange, segments: segments, name: trick)
+            let began = Date()
+            let data = try await loader.piece(n, of: source, token: "slow-\(trick)", key: "136", ahead: 0)
+            let seconds = Date().timeIntervalSince(began)
+            print("dash loader \(trick): piece \(n) (\(data.count) bytes) in \(String(format: "%.1f", seconds)) s")
+            let s = segments[n]
+            XCTAssertEqual(data, file.subdata(in: Int(s.offset)..<Int(s.offset + s.size)), trick)
+            XCTAssertLessThan(seconds, 8, "\(trick): the piece waited for the slow request")
+        }
     }
 
     struct Result {

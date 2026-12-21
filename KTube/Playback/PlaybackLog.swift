@@ -74,6 +74,11 @@ final class PlaybackLog {
     nonisolated static func describe(_ uri: String?) -> String {
         guard let uri, let url = URL(string: uri) else { return "-" }
         if url.scheme == FilesPlayback.scheme || url.scheme == HLSRewriter.scheme { return "playlist " + url.lastPathComponent }
+        if FilesPlayback.isLocal(url) {
+            // KTube's loader: "137/14.mp4" is piece 14 of itag 137.
+            let parts = url.path.split(separator: "/").dropFirst()
+            return "KTube's loader " + parts.joined(separator: "/")
+        }
         var parts: [String] = []
         let host = url.host ?? ""
         parts.append(host.contains("manifest") ? "manifest" : host.contains("googlevideo") ? "video server" : host.hasSuffix("youtube.com") ? "youtube.com" : "other server")

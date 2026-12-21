@@ -98,6 +98,8 @@ final class PlayerModel {
     @ObservationIgnored private var retried = false
     /** Where the video plays from: the files first, YouTube's HLS when they fail or for AirPlay. */
     @ObservationIgnored private var source: StreamSource = .files
+    /** The files through KTube's loader failed for this video: straight from YouTube instead. */
+    @ObservationIgnored private var filesDirect = false
     /** Times this video stopped loading and was opened again; each try starts smaller. */
     @ObservationIgnored private var stalls = 0
     @ObservationIgnored private var watchdog: Task<Void, Never>?
@@ -199,6 +201,7 @@ final class PlayerModel {
         loopRange = nil
         retried = false
         source = .files
+        filesDirect = false
         stalls = 0
         waitStart = nil
         seekTarget = nil
@@ -263,7 +266,7 @@ final class PlayerModel {
             }
             stream = info
             fill(from: info)
-            guard let playerItem = await makeItem(info) else {
+            guard let playerItem = await makeItem(info, at: info.isLive ? nil : resume) else {
                 throw PlayerError.unplayable("There's no stream of this video this iPhone can play.")
             }
             guard !Task.isCancelled else { return }
@@ -295,7 +298,7 @@ final class PlayerModel {
         updateNowPlaying()
     }
 
-    private func makeItem(_ info: StreamInfo) async -> AVPlayerItem? {
+    private func makeItem(_ info: StreamInfo, at position: Double?) async -> AVPlayerItem? {
         let options: [String: Any] = [AVURLAssetHTTPUserAgentKey: info.client.streamUserAgent]
         let q = effectiveQuality
         // Picked by hand for this video: that size only, as in YouTube (it waits
@@ -314,7 +317,7 @@ final class PlayerModel {
         if source == .files {
             // The files go up to 1080p (H.264); sharper, as asked, is YouTube's HLS.
             if q.rawValue <= 1080 || info.hlsURL == nil,
-               let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: picked ? nil : min(limit, 1080), dropBelow: lowest, single: picked, audio: model.settings.settings.audioPreference) {
+               let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: picked ? nil : min(limit, 1080), dropBelow: lowest, single: picked, audio: model.settings.settings.audioPreference, from: position ?? 0, direct: filesDirect) {
                 if !picked, sizes.count > 1 {
                     ladder = sizes
                     ceiling = sizes.lastIndex { $0.side <= start } ?? 0
@@ -322,7 +325,8 @@ final class PlayerModel {
                     settled = Date().addingTimeInterval(30)
                 }
                 let speed = NetworkSpeed.text(NetworkSpeed.shared.estimate(metered: model.metered))
-                log("\(info.videoId): plays from the files, \(picked ? "only" : "starting at") \(start)p (\(model.metered ? "mobile data" : "Wi-Fi") lately: \(speed))")
+                let way = FilesPlayback.isLocal(asset.url) ? "through KTube's loader" : "straight from YouTube"
+                log("\(info.videoId): plays from the files \(way), \(picked ? "only" : "starting at") \(start)p (\(model.metered ? "mobile data" : "Wi-Fi") lately: \(speed))")
                 let item = AVPlayerItem(asset: asset)
                 item.preferredForwardBufferDuration = 0
                 item.startsOnFirstEligibleVariant = true
@@ -1180,6 +1184,10 @@ final class PlayerModel {
         guard player.currentItem === item else { return }
         lastStall = Date()
         log("\(video?.id ?? "-"): stopped to load at \(Format.clock(time)) (\(NetworkSpeed.text(measuredSpeed)), \(Self.seconds(loadedAhead(item))) loaded ahead)")
+        // Through the loader the player doesn't go down by itself (see stepDown).
+        if quality == .auto, FilesPlayback.isServed(item), Date().timeIntervalSince(ceilingChanged) >= 5, !firstRoll {
+            lowerCeiling(item, why: "it stopped to load")
+        }
     }
 
     /**
@@ -1210,7 +1218,16 @@ final class PlayerModel {
      */
     private func monitor(_ item: AVPlayerItem) {
         guard !playingOffline, !player.isExternalPlaybackActive else { return }
-        if let measured = NetworkSpeed.measured(item, after: measuredUpTo) {
+        if FilesPlayback.isServed(item) {
+            // The player only sees the phone serving it: the loader measures the network.
+            if let speed = FilesPlayback.shared.loaderSpeed {
+                measuredSpeed = speed
+                if Date().timeIntervalSince(speedNoted) >= 10 {
+                    speedNoted = Date()
+                    NetworkSpeed.shared.note(speed, metered: model.metered)
+                }
+            }
+        } else if let measured = NetworkSpeed.measured(item, after: measuredUpTo) {
             measuredUpTo = (measured.events, measured.bytes)
             measuredSpeed = measured.speed
             if Date().timeIntervalSince(speedNoted) >= 10 {
@@ -1223,6 +1240,30 @@ final class PlayerModel {
             item.preferredForwardBufferDuration = aheadTarget
         }
         stepUp(item)
+        stepDown(item)
+    }
+
+    /**
+     * Through KTube's loader the player sees a phone that serves it in no
+     * time, so it never goes down by itself until nothing is left: on Auto,
+     * one size down when the speed the loader measures can't carry this
+     * size and less than 20 seconds are loaded ahead.
+     */
+    private func stepDown(_ item: AVPlayerItem) {
+        guard quality == .auto, FilesPlayback.isServed(item), ladder.indices.contains(ceiling), ceiling > 0 else { return }
+        let now = Date()
+        guard now.timeIntervalSince(ceilingChanged) >= 10, let speed = measuredSpeed else { return }
+        let ahead = loadedAhead(item)
+        guard ahead < 20, !DashHLS.carries(speed, ladder[ceiling]) else { return }
+        lowerCeiling(item, why: "\(NetworkSpeed.text(speed)), \(Self.seconds(ahead)) loaded ahead")
+    }
+
+    private func lowerCeiling(_ item: AVPlayerItem, why: String) {
+        guard ceiling > 0, ladder.indices.contains(ceiling - 1) else { return }
+        ceiling -= 1
+        ceilingChanged = Date()
+        item.preferredPeakBitRate = Double(ladder[ceiling].peak) + 1000
+        log("\(video?.id ?? "-"): no higher than \(ladder[ceiling].side)p for now (\(why))")
     }
 
     private func stepUp(_ item: AVPlayerItem) {
@@ -1276,6 +1317,14 @@ final class PlayerModel {
         // A jump that didn't load carries on at the jump, not where it was.
         let position = seekTarget ?? time
         let expired = (stream?.expiresAt ?? .distantFuture) < Date().addingTimeInterval(60)
+        // Through KTube's loader first; if that fails, the same files straight
+        // from YouTube, before YouTube's HLS (where the stalls in December's logs were).
+        if !expired, let stream, source == .files, !filesDirect, FilesPlayback.isServed(player.currentItem) {
+            filesDirect = true
+            log("\(video.id): opening again at \(Format.clock(position)) from the files straight from YouTube")
+            reload(video, at: position, reuse: stream)
+            return
+        }
         if !expired, let stream, let next = source.next(hasHLS: stream.hlsURL != nil) {
             log("\(video.id): opening again at \(Format.clock(position)) from \(next == .hls ? "YouTube's HLS" : "YouTube's HLS as it is")")
             source = next
