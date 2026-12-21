@@ -144,6 +144,9 @@ func visibleItems(_ items: [FeedItem], settings: Settings) -> [FeedItem] {
 /** A scrolling list of feed items: big cards for videos, a row of Shorts, rows for channels and playlists. */
 struct FeedList<Header: View>: View {
     @Environment(\.theme) private var theme
+    #if DEBUG
+    @Environment(\.scrollProbeName) private var probeName
+    #endif
     let feed: FeedModel
     var emptyTitle = "Nothing here"
     var emptyMessage = ""
@@ -179,6 +182,9 @@ struct FeedList<Header: View>: View {
                 }
             }
             .padding(.bottom, 24)
+            #if DEBUG
+            .background(ScrollProbe(name: probeName))
+            #endif
         }
         // Pulled down: the load runs in a task of its own. SwiftUI cancels the
         // pull's own task as soon as the list redraws (the load marks it
@@ -242,8 +248,20 @@ struct FeedItems: View {
         return result
     }
 
+    /**
+     * Cards side by side on a wide iPad screen. Never on iPhone: a big one
+     * turned sideways for full screen counts as wide, and the list under the
+     * video turning into a grid lost its place.
+     */
+    private var grid: Bool {
+        #if DEBUG
+        if ScreenshotDriver.keepOff { return sizeClass == .regular && !compact }
+        #endif
+        return sizeClass == .regular && !compact && UIDevice.current.userInterfaceIdiom != .phone
+    }
+
     var body: some View {
-        if sizeClass == .regular && !compact {
+        if grid {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16, alignment: .top)], spacing: 20) {
                 ForEach(items) { item in
                     Group {

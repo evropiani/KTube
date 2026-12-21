@@ -16,6 +16,18 @@ struct WhatsNewItem: Identifiable {
 @MainActor
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.8.5": [
+            WhatsNewItem(
+                icon: "sun.max",
+                title: "Brightness and volume by swiping",
+                text: "In landscape full screen, swipe up or down on the left side of the video for brightness, and on the right side for volume. Your own brightness comes back when you leave full screen or KTube. Swiping down in the middle still leaves full screen."
+            ),
+            WhatsNewItem(
+                icon: "house",
+                title: "Home stays where you were",
+                text: "After watching a video in landscape full screen, Home is still scrolled to where you left it, instead of showing its top again."
+            ),
+        ],
         "1.8.3": [
             WhatsNewItem(
                 icon: "forward.end",

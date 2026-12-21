@@ -110,7 +110,9 @@ struct WatchOverlay: View {
                 // Full screen with the phone upright: the controls keep clear of the
                 // Dynamic Island and the home bar.
                 let upright = fullscreen && full.height > full.width
-                PlayerSurface(fullscreen: fullscreen, compact: !fullscreen, edges: upright ? EdgeInsets(top: insets.top, leading: 0, bottom: insets.bottom, trailing: 0) : EdgeInsets(), onPan: { phase in
+                // In landscape full screen the sides of the video set brightness and volume.
+                let sides = fullscreen && full.width > full.height
+                PlayerSurface(fullscreen: fullscreen, compact: !fullscreen, edges: upright ? EdgeInsets(top: insets.top, leading: 0, bottom: insets.bottom, trailing: 0) : EdgeInsets(), sides: sides, onPan: { phase in
                     handlePan(phase, fullscreen: fullscreen, travel: travel)
                 })
                 .frame(width: videoRect.width, height: videoRect.height)
@@ -295,6 +297,8 @@ struct PlayerSurface: View {
     var compact = true
     /** Room kept free at the screen's edges, in full screen with the phone upright. */
     var edges = EdgeInsets()
+    /** Landscape full screen: swipes on the left set the brightness, on the right the volume. */
+    var sides = false
     let onPan: (WatchOverlay.PanPhase) -> Void
     @State private var feedback: SeekFeedback?
 
@@ -322,6 +326,23 @@ struct PlayerSurface: View {
                     default: break
                     }
                 },
+                sides: sides,
+                onSide: { kind, state, change in
+                    let controls = ScreenControls.shared
+                    switch state {
+                    case .began:
+                        controls.begin(kind)
+                        if player.controlsVisible {
+                            withAnimation(theme.ease) { player.toggleControls() }
+                        }
+                    case .changed:
+                        controls.move(kind, by: Double(change))
+                    case .ended, .cancelled, .failed:
+                        controls.end()
+                    default:
+                        break
+                    }
+                },
                 onPinch: { scale in
                     guard fullscreen else { return }
                     withAnimation(theme.ease) {
@@ -345,6 +366,19 @@ struct PlayerSurface: View {
                 SeekRipple(feedback: feedback)
                     .allowsHitTesting(false)
                     .transition(.opacity)
+            }
+
+            if sides {
+                // The system's volume slider, out of sight, and the level while it changes.
+                SystemVolumeSlider()
+                    .frame(width: 2, height: 2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                ScreenLevelView()
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 22)
+                    .allowsHitTesting(false)
             }
 
             if player.boosted {
@@ -377,6 +411,11 @@ struct PlayerSurface: View {
             }
         }
         .animation(theme.ease, value: player.boosted)
+        .animation(.easeOut(duration: 0.25), value: ScreenControls.shared.shown)
+        // Out of landscape full screen: the user's own brightness again.
+        .onChange(of: sides) { _, on in
+            if !on { ScreenControls.shared.putBack() }
+        }
         .clipped()
     }
 
@@ -458,13 +497,18 @@ private struct CaptionsView: View {
  * The touches on the video, handled by UIKit so they don't fight each other:
  * a tap shows or hides the controls; double taps on the sides seek (more taps
  * go further); pressing and holding plays at 2×; vertical swipes go to the
- * mini player or full screen; pinching fills the screen.
+ * mini player or full screen; pinching fills the screen. In landscape full
+ * screen ([sides]), swipes that start on the left third set the brightness and
+ * on the right third the volume; the middle still swipes full screen away.
  */
 struct GestureSurface: UIViewRepresentable {
     var onTap: () -> Void
     var onSeekTap: (Int) -> Void
     var onLongPress: (Bool) -> Void
     var onPan: (UIGestureRecognizer.State, CGFloat, CGFloat) -> Void
+    var sides = false
+    /** A side swipe: what it sets, its state, and how far it went as a share of the range (up is more). */
+    var onSide: (ScreenControls.Kind, UIGestureRecognizer.State, CGFloat) -> Void = { _, _, _ in }
     var onPinch: (CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -498,6 +542,8 @@ struct GestureSurface: UIViewRepresentable {
         private var lastTap: (time: CFTimeInterval, side: Int)?
         private var seekingUntil: CFTimeInterval = 0
         private var pending: DispatchWorkItem?
+        /** What the swipe under way sets, when it began on a side. */
+        private var side: ScreenControls.Kind?
 
         init(_ parent: GestureSurface) {
             self.parent = parent
@@ -538,6 +584,23 @@ struct GestureSurface: UIViewRepresentable {
         }
 
         @objc func pan(_ recognizer: UIPanGestureRecognizer) {
+            if recognizer.state == .began {
+                side = nil
+                if parent.sides, let view = recognizer.view, view.bounds.width > 0 {
+                    // Where the finger first touched: the swipe is only recognized a little later.
+                    let x = (recognizer.location(in: view).x - recognizer.translation(in: view).x) / view.bounds.width
+                    if x < 1.0 / 3 { side = .brightness } else if x > 2.0 / 3 { side = .volume }
+                }
+            }
+            if let side, let view = recognizer.view {
+                // The whole range in about four fifths of the screen's height.
+                let range = max(160, view.bounds.height * 0.8)
+                parent.onSide(side, recognizer.state, -recognizer.translation(in: view).y / range)
+                if recognizer.state == .ended || recognizer.state == .cancelled || recognizer.state == .failed {
+                    self.side = nil
+                }
+                return
+            }
             // Measured on the screen: the video itself moves under the finger.
             let dy = recognizer.translation(in: nil).y
             let vy = recognizer.velocity(in: nil).y

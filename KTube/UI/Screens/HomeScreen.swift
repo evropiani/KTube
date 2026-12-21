@@ -293,6 +293,9 @@ struct HomeScreen: View {
                 home.select(title)
             }
         }
+        #if DEBUG
+        .environment(\.scrollProbeName, "home")
+        #endif
         .background(theme.colors.background)
         .toolbar(.hidden, for: .navigationBar)
         .task(id: signedIn) { await home.configure(signedIn: signedIn) }

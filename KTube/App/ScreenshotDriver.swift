@@ -15,9 +15,21 @@ enum ScreenshotDriver {
     // A video GitHub's runners may still play: YouTube bot-checks most videos from their addresses.
     static let testVideo = VideoItem(id: "dQw4w9WgXcQ", title: "")
 
+    /** "homescrollold": the pages turn with landscape full screen as before 1.8.5, to compare. */
+    static var keepOff = false
+
+    /** Lists' UIKit scroll views, by the name ScrollProbe was given. */
+    static var scrolls: [String: WeakScroll] = [:]
+
+    final class WeakScroll {
+        weak var view: UIScrollView?
+        init(_ view: UIScrollView) { self.view = view }
+    }
+
     static func start() {
         let env = ProcessInfo.processInfo.environment
         guard let screen = env["KTUBE_SCREEN"], !screen.isEmpty else { return }
+        keepOff = screen == "homescrollold"
         Task { @MainActor in
             let model = AppModel.shared
             let look: ThemeMode = env["KTUBE_LOOK"] == "light" ? .light : .dark
@@ -72,6 +84,8 @@ enum ScreenshotDriver {
                     try? await Task.sleep(nanoseconds: 8_000_000_000)
                     note = "viewer=\(model.ui.shortsViewer != nil)"
                 }
+            case "homescroll", "homescrollold":
+                note = await homeScroll()
             case "library":
                 model.ui.select(.library)
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -182,6 +196,56 @@ enum ScreenshotDriver {
         }
     }
 
+    /**
+     * Home scrolled down, a video opened, landscape full screen and back, then
+     * the mini player: Home should still be where it was.
+     */
+    private static func homeScroll() async -> String {
+        let model = AppModel.shared
+        let player = model.player
+        var found: UIScrollView?
+        for _ in 0..<100 {
+            if let view = scrolls["home"]?.view, view.contentSize.height > view.bounds.height * 4 {
+                found = view
+                break
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        guard let scroll = found else {
+            return "keep=\(!keepOff) home list not found or short: content=\(Int(scrolls["home"]?.view?.contentSize.height ?? -1))"
+        }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let target = min(2400, scroll.contentSize.height - scroll.bounds.height - 100)
+        scroll.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let before = scroll.contentOffset.y
+        let content = scroll.contentSize.height
+        model.play(testVideo)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.enterFullscreen()
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let wide = scroll.contentOffset.y
+        let window = scroll.window?.bounds.size ?? .zero
+        let list = scroll.bounds.size
+        player.exitFullscreen()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.minimize()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let now = scrolls["home"]?.view
+        let after = now?.contentOffset.y ?? -1
+        return [
+            "keep=\(!keepOff)",
+            "before=\(Int(before))",
+            "landscape=\(Int(wide))",
+            "window=\(Int(window.width))x\(Int(window.height))",
+            "list=\(Int(list.width))x\(Int(list.height))",
+            "after=\(Int(after))",
+            "content=\(Int(content))->\(Int(now?.contentSize.height ?? -1))",
+            "same-list=\(now === scroll)",
+            "kept=\(now === scroll && abs(after - before) < 2)",
+        ].joined(separator: " ")
+    }
+
     /** Waits until the test video plays (or fails), and says how it went. */
     private static func waitForPlayback() async -> String {
         let player = AppModel.shared.player
@@ -259,6 +323,46 @@ enum ScreenshotDriver {
     private static func mark(_ screen: String, _ note: String) {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try? note.write(to: docs.appendingPathComponent("ktube-ready-\(screen)"), atomically: true, encoding: .utf8)
+    }
+}
+
+/** Finds a list's UIKit scroll view, so the check can scroll it and read where it is. */
+struct ScrollProbe: UIViewRepresentable {
+    let name: String
+
+    func makeUIView(context: Context) -> Finder {
+        let view = Finder()
+        view.name = name
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Finder, context: Context) {
+        view.name = name
+    }
+
+    final class Finder: UIView {
+        var name = ""
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, !name.isEmpty else { return }
+            var view = superview
+            while let current = view, !(current is UIScrollView) { view = current.superview }
+            if let scroll = view as? UIScrollView { ScreenshotDriver.scrolls[name] = ScreenshotDriver.WeakScroll(scroll) }
+        }
+    }
+}
+
+private struct ScrollProbeNameKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+
+extension EnvironmentValues {
+    /** The name a list's ScrollProbe registers under (CI's check only). */
+    var scrollProbeName: String {
+        get { self[ScrollProbeNameKey.self] }
+        set { self[ScrollProbeNameKey.self] = newValue }
     }
 }
 #endif

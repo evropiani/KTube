@@ -79,42 +79,65 @@ jobs:
       - name: Screenshots in the simulator
         if: github.ref != 'refs/heads/main'
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 40
         run: |
           set -x
           mkdir -p shots
-          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          # An iPhone simulator, newest iOS first: "Pro" (not Max) by default.
+          phone() {
+            xcrun simctl list devices available -j | python3 -c "
           import json, sys
+          want = sys.argv[1]
           devices = json.load(sys.stdin)['devices']
           for runtime in sorted((k for k in devices if 'iOS' in k), reverse=True):
-              phones = [d for d in devices[runtime] if d['name'].startswith('iPhone') and 'Pro' in d['name'] and 'Max' not in d['name']]
+              phones = [d for d in devices[runtime] if d['name'].startswith('iPhone') and 'Pro' in d['name'] and (('Max' in d['name']) == (want == 'max'))]
               if phones:
                   print(phones[0]['udid']); break
-          ")
-          [ -n "$UDID" ] || { echo "no iPhone simulator" > shots/missing.txt; exit 0; }
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl ui "$UDID" appearance dark || true
-          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
-          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/KTube.app
-          for screen in home watch jump controls chapters playersettings fullscreen fullupright mini comments livechat description whatsnew download clip shorts shortsclear likes shortsviewer playbacklog search channel library subscriptions settings downloads; do
-            xcrun simctl terminate "$UDID" app.ktube.ios || true
-            DATA=$(xcrun simctl get_app_container "$UDID" app.ktube.ios data 2>/dev/null || true)
-            [ -n "$DATA" ] && rm -f "$DATA/Documents/ktube-ready-$screen"
-            SIMCTL_CHILD_KTUBE_SCREEN=$screen xcrun simctl launch "$UDID" app.ktube.ios
-            DATA=$(xcrun simctl get_app_container "$UDID" app.ktube.ios data)
+          " "$1"
+          }
+          prepare() {
+            xcrun simctl boot "$1" || true
+            xcrun simctl bootstatus "$1" -b
+            xcrun simctl ui "$1" appearance dark || true
+            xcrun simctl status_bar "$1" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+            xcrun simctl install "$1" build/Build/Products/Debug-iphonesimulator/KTube.app
+          }
+          # shoot <udid> <screen> <file name>
+          shoot() {
+            xcrun simctl terminate "$1" app.ktube.ios || true
+            DATA=$(xcrun simctl get_app_container "$1" app.ktube.ios data 2>/dev/null || true)
+            [ -n "$DATA" ] && rm -f "$DATA/Documents/ktube-ready-$2"
+            SIMCTL_CHILD_KTUBE_SCREEN=$2 xcrun simctl launch "$1" app.ktube.ios
+            DATA=$(xcrun simctl get_app_container "$1" app.ktube.ios data)
             for i in $(seq 1 90); do
-              [ -f "$DATA/Documents/ktube-ready-$screen" ] && break
+              [ -f "$DATA/Documents/ktube-ready-$2" ] && break
               sleep 1
             done
-            cat "$DATA/Documents/ktube-ready-$screen" > "shots/$screen.txt" 2>/dev/null || echo "timed out" > "shots/$screen.txt"
-            xcrun simctl io "$UDID" screenshot "shots/$screen.png" || true
+            cat "$DATA/Documents/ktube-ready-$2" > "shots/$3.txt" 2>/dev/null || echo "timed out" > "shots/$3.txt"
+            xcrun simctl io "$1" screenshot "shots/$3.png" || true
+          }
+          UDID=$(phone pro)
+          [ -n "$UDID" ] || { echo "no iPhone simulator" > shots/missing.txt; exit 0; }
+          prepare "$UDID"
+          for screen in home homescroll homescrollold watch jump controls chapters playersettings fullscreen fullupright mini comments livechat description whatsnew download clip shorts shortsclear likes shortsviewer playbacklog search channel library subscriptions settings downloads; do
+            shoot "$UDID" "$screen" "$screen"
           done
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "KTube"' > shots/log.txt 2>&1 || true
           head -c 300000 shots/log.txt > shots/log-head.txt || true
           rm -f shots/log.txt
           xcrun simctl shutdown "$UDID" || true
-          cat shots/*.txt | head -50
+          # A big iPhone turned sideways counts as wide: Home must keep its place there too.
+          MAX=$(phone max)
+          if [ -n "$MAX" ]; then
+            prepare "$MAX"
+            for screen in homescroll homescrollold; do
+              shoot "$MAX" "$screen" "max-$screen"
+            done
+            xcrun simctl shutdown "$MAX" || true
+          else
+            echo "no Pro Max simulator" > shots/max-missing.txt
+          fi
+          cat shots/*.txt | head -60
 
       - name: Publish screenshots
         if: always() && github.ref != 'refs/heads/main'

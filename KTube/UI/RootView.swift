@@ -67,25 +67,51 @@ struct BarTopKey: PreferenceKey {
 
 struct MainUI: View {
     @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.verticalSizeClass) private var heightClass
     @State private var miniFrame: CGRect?
     @State private var barTop: CGFloat?
     @State private var barHeight: CGFloat = 0
     @State private var keyboardOpen = false
+    /** The pages' size with the phone upright, kept for landscape full screen. */
+    @State private var uprightSize: CGSize?
+
+    /** iPhones turn sideways only for full screen, so their pages always keep the upright layout. */
+    private var keepsUpright: Bool {
+        #if DEBUG
+        if ScreenshotDriver.keepOff { return false }
+        #endif
+        return UIDevice.current.userInterfaceIdiom == .phone
+    }
 
     var body: some View {
         let model = AppModel.shared
         let ui = model.ui
         let player = model.player
+        let phone = keepsUpright
         ZStack(alignment: .top) {
-            ZStack {
-                ForEach(MainTab.allCases, id: \.self) { tab in
-                    let shown = ui.tab == tab
-                    TabStack(tab: tab)
-                        .opacity(shown ? 1 : 0)
-                        .allowsHitTesting(shown)
-                        .accessibilityHidden(!shown)
+            // Landscape full screen turns the whole window, and the pages under the
+            // player were laid out again for the wide screen: back upright, Home
+            // showed its top. On iPhone they keep their upright size and look
+            // meanwhile, out of sight under the video.
+            GeometryReader { geo in
+                let kept = phone && geo.size.width > geo.size.height ? uprightSize : nil
+                ZStack {
+                    ForEach(MainTab.allCases, id: \.self) { tab in
+                        let shown = ui.tab == tab
+                        TabStack(tab: tab)
+                            .opacity(shown ? 1 : 0)
+                            .allowsHitTesting(shown)
+                            .accessibilityHidden(!shown)
+                    }
+                }
+                .frame(width: kept?.width, height: kept?.height)
+                .onChange(of: geo.size, initial: true) { _, size in
+                    if size.height > size.width, !keyboardOpen { uprightSize = size }
                 }
             }
+            .environment(\.horizontalSizeClass, phone ? .compact : widthClass)
+            .environment(\.verticalSizeClass, phone ? .regular : heightClass)
             // Pages end where the bar (or the mini player over it) begins, and start
             // below the status bar: nothing scrolls on behind either. Shorts keep
             // their video full screen.

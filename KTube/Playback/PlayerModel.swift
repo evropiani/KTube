@@ -991,6 +991,8 @@ final class PlayerModel {
         fullscreen = false
         fullscreenUpright = false
         zoomToFill = false
+        // A brightness swiped in full screen stays only while it lasts.
+        ScreenControls.shared.putBack()
         if isPhone { AppDelegate.lock(.portrait) }
         showControls()
     }
