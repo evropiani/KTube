@@ -66,9 +66,9 @@ final class DashHLSTests: XCTestCase {
         XCTAssertEqual(lines.last, "#EXT-X-ENDLIST")
     }
 
-    func format(_ itag: Int, _ mime: String, _ codecs: String, w: Int? = nil, h: Int? = nil, fps: Int? = nil, bitrate: Int, ranges: Bool = true, track: String? = nil, isDefault: Bool = true) -> StreamFormat {
+    func format(_ itag: Int, _ mime: String, _ codecs: String, w: Int? = nil, h: Int? = nil, fps: Int? = nil, bitrate: Int, average: Int? = nil, ranges: Bool = true, track: String? = nil, isDefault: Bool = true) -> StreamFormat {
         StreamFormat(itag: itag, url: URL(string: "https://example.com/\(itag)")!, mimeType: mime, codecs: codecs, bitrate: bitrate, width: w, height: h, fps: fps,
-                     initRange: ranges ? 0...700 : nil, indexRange: ranges ? 701...2000 : nil, audioTrackName: track, isDefaultAudioTrack: isDefault)
+                     initRange: ranges ? 0...700 : nil, indexRange: ranges ? 701...2000 : nil, audioTrackName: track, isDefaultAudioTrack: isDefault, averageBitrate: average)
     }
 
     var youTubeLike: [StreamFormat] {
@@ -127,5 +127,64 @@ final class DashHLSTests: XCTestCase {
         // An upright Short: 1080×1920 counts as 1080p.
         let upright = DashHLS.Choice(videos: [format(1, "video/mp4", "avc1.640028", w: 720, h: 1280, bitrate: 1), format(2, "video/mp4", "avc1.640028", w: 1080, h: 1920, bitrate: 2)], audio: choice.audio)
         XCTAssertEqual(HLSMaster.variants(DashHLS.masterPlaylist(upright, maxShortSide: 1080) { "\($0.itag)" }).first?.uri, "2")
+        // Picked by hand: that size only, so the player can't change it.
+        XCTAssertEqual(HLSMaster.variants(DashHLS.masterPlaylist(choice, maxShortSide: 720, single: true) { "\($0.itag)" }).map(\.uri), ["136"])
+        XCTAssertEqual(HLSMaster.variants(DashHLS.masterPlaylist(choice, maxShortSide: 2160, single: true) { "\($0.itag)" }).map(\.uri), ["299"])
+    }
+
+    /** YouTube-like sizes with what they need on average, well under their peak. */
+    var withAverages: [StreamFormat] {
+        [
+            format(134, "video/mp4", "avc1.4d401e", w: 640, h: 360, fps: 30, bitrate: 600_000, average: 350_000),
+            format(135, "video/mp4", "avc1.4d401e", w: 854, h: 480, fps: 30, bitrate: 1_100_000, average: 650_000),
+            format(136, "video/mp4", "avc1.4d401f", w: 1280, h: 720, fps: 30, bitrate: 2_000_000, average: 1_200_000),
+            format(137, "video/mp4", "avc1.640028", w: 1920, h: 1080, fps: 30, bitrate: 4_000_000, average: 2_300_000),
+            format(140, "audio/mp4", "mp4a.40.2", bitrate: 130_000, average: 128_000),
+        ]
+    }
+
+    func testAverageBandwidth() throws {
+        let choice = try XCTUnwrap(DashHLS.choice(StreamInfo(videoId: "x", formats: withAverages)))
+        let master = DashHLS.masterPlaylist(choice, maxShortSide: 1080) { "\($0.itag)" }
+        // The peak stays BANDWIDTH; the average comes beside it.
+        XCTAssertTrue(master.contains("BANDWIDTH=4130000,AVERAGE-BANDWIDTH=2428000,"))
+        XCTAssertEqual(HLSMaster.variants(master).first?.bandwidth, 4_130_000)
+        // Without YouTube's average: the file's size over its length, else the peak.
+        var sized = withAverages[3]
+        sized.averageBitrate = nil
+        sized.contentLength = 25_000_000
+        sized.durationMs = 100_000
+        XCTAssertEqual(sized.averageNeed, 2_000_000)
+        sized.contentLength = nil
+        XCTAssertEqual(sized.averageNeed, 4_000_000)
+        // Never above the peak in the playlist.
+        var odd = withAverages
+        odd[3].averageBitrate = 9_000_000
+        let oddChoice = try XCTUnwrap(DashHLS.choice(StreamInfo(videoId: "x", formats: odd)))
+        XCTAssertEqual(DashHLS.sizes(oddChoice).last?.average, DashHLS.sizes(oddChoice).last?.peak)
+    }
+
+    func testStartSize() throws {
+        let choice = try XCTUnwrap(DashHLS.choice(StreamInfo(videoId: "x", formats: withAverages)))
+        let sizes = DashHLS.sizes(choice)
+        XCTAssertEqual(sizes.map(\.side), [360, 480, 720, 1080])
+        XCTAssertEqual(sizes[3].average, 2_428_000)
+        // Nothing measured yet: 720p.
+        XCTAssertEqual(DashHLS.startSide(sizes, bitsPerSecond: nil, limit: 1080), 720)
+        XCTAssertEqual(DashHLS.startSide(sizes, bitsPerSecond: nil, limit: 480), 480)
+        // Fast: 1080p; the limit still counts.
+        XCTAssertEqual(DashHLS.startSide(sizes, bitsPerSecond: 30_000_000, limit: 1080), 1080)
+        XCTAssertEqual(DashHLS.startSide(sizes, bitsPerSecond: 30_000_000, limit: 720), 720)
+        // 1080p needs 2.4 Mbit/s on average: 3 Mbit/s isn't room enough, 720p it is.
+        XCTAssertEqual(DashHLS.startSide(sizes, bitsPerSecond: 3_000_000, limit: 1080), 720)
+        XCTAssertEqual(DashHLS.startSide(sizes, bitsPerSecond: 3_700_000, limit: 1080), 1080)
+        // Slower than anything: the smallest.
+        XCTAssertEqual(DashHLS.startSide(sizes, bitsPerSecond: 100_000, limit: 1080), 360)
+        // Stepping up asks for more room than starting.
+        XCTAssertTrue(DashHLS.carries(3_700_000, sizes[3]))
+        XCTAssertFalse(DashHLS.carriesEasily(3_700_000, sizes[3]))
+        XCTAssertTrue(DashHLS.carriesEasily(4_400_000, sizes[3]))
+        // The sizes a capped playlist offers.
+        XCTAssertEqual(DashHLS.sizes(choice, dropAbove: 720).map(\.side), [360, 480, 720])
     }
 }

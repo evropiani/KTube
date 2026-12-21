@@ -42,14 +42,15 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
     /**
      * An asset playing [info] from its files, starting on the biggest size
      * up to [maxShortSide] (nil: 1080p), without the sizes above [dropAbove]
-     * if given. Nil when the video can't be played this way.
+     * if given; [single]: that size only. Nil when the video can't be
+     * played this way.
      */
-    public func asset(for info: StreamInfo, maxShortSide: Int?, dropAbove: Int? = nil) -> AVURLAsset? {
+    public func asset(for info: StreamInfo, maxShortSide: Int?, dropAbove: Int? = nil, single: Bool = false) -> AVURLAsset? {
         guard let choice = DashHLS.choice(info) else { return nil }
         let token = UUID().uuidString.lowercased()
         var formats: [String: StreamFormat] = [:]
         for f in choice.videos + [choice.audio] { formats[String(f.itag)] = f }
-        let master = DashHLS.masterPlaylist(choice, maxShortSide: maxShortSide, dropAbove: dropAbove) { f in
+        let master = DashHLS.masterPlaylist(choice, maxShortSide: maxShortSide, dropAbove: dropAbove, single: single) { f in
             "\(Self.scheme)://local/\(token)/\(f.itag).m3u8"
         }
         let agent = info.client.streamUserAgent

@@ -114,6 +114,23 @@ final class PlayerModel {
     @ObservationIgnored private var seekSerial = 0
     /** When the video playing was opened, for the playback log. */
     @ObservationIgnored private var openedAt = Date()
+    /**
+     * Auto, from the files: the sizes on offer (smallest first) and how far
+     * up the player may go now. It may always go down by itself; going up
+     * waits until the speed and what's loaded plainly allow (see stepUp).
+     */
+    @ObservationIgnored private var ladder: [DashHLS.Size] = []
+    @ObservationIgnored private var ceiling = 0
+    @ObservationIgnored private var ceilingChanged = Date()
+    @ObservationIgnored private var lastStall = Date.distantPast
+    /** The speed the player measured on this video lately (bits per second), and how much of its log was counted. */
+    @ObservationIgnored private var measuredSpeed: Double?
+    @ObservationIgnored private var measuredUpTo: (events: Int, bytes: Int64) = (0, 0)
+    @ObservationIgnored private var speedNoted = Date.distantPast
+    /** The size on screen (its shorter side), for the log and for opening again after a stall. */
+    @ObservationIgnored private var playingSide = 0
+    @ObservationIgnored private var stallObserver: NSObjectProtocol?
+    @ObservationIgnored private var accessLogObserver: NSObjectProtocol?
     @ObservationIgnored private var errorLogObserver: NSObjectProtocol?
     @ObservationIgnored private var lastLogged = ""
     @ObservationIgnored private var played: [String] = []
@@ -185,6 +202,10 @@ final class PlayerModel {
         seekTarget = nil
         seekRefreshed = false
         openedAt = Date()
+        ladder = []
+        lastStall = .distantPast
+        measuredSpeed = nil
+        playingSide = 0
         log("▶ \(item.id) \(item.title.prefix(40))")
         boosted = false
         zoomToFill = false
@@ -274,17 +295,27 @@ final class PlayerModel {
 
     private func makeItem(_ info: StreamInfo) async -> AVPlayerItem? {
         let options: [String: Any] = [AVURLAssetHTTPUserAgentKey: info.client.streamUserAgent]
-        // Start as sharp as the setting allows (Auto: 1080p, 720p on mobile data)
-        // instead of at the smallest size; after a stall, smaller.
         let q = effectiveQuality
-        var start = q == .auto ? (model.metered ? 720 : 1080) : q.rawValue
-        if stalls > 0 { start = min(start, stalls == 1 ? 720 : 480) }
+        // Picked by hand for this video: that size only, as in YouTube (it waits
+        // rather than drop). The settings are the most Auto may go up to.
+        let picked = quality != .auto
+        let limit = q == .auto ? 1080 : q.rawValue
+        let sizes = DashHLS.choice(info).map { DashHLS.sizes($0, dropAbove: picked ? nil : min(limit, 1080)) } ?? []
+        let start = picked ? q.rawValue : startSide(sizes, quality: q, limit: limit)
+        ladder = []
         // A TV can't open playlists made on the phone: YouTube's own link.
         if player.isExternalPlaybackActive, info.hlsURL != nil { source = .plainHLS }
         if source == .files {
             // The files go up to 1080p (H.264); sharper, as asked, is YouTube's HLS.
-            if q.rawValue <= 1080 || info.hlsURL == nil, let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start) {
-                log("\(info.videoId): plays from the files, starting at \(start)p")
+            if q.rawValue <= 1080 || info.hlsURL == nil,
+               let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: picked ? nil : min(limit, 1080), single: picked) {
+                if !picked, sizes.count > 1 {
+                    ladder = sizes
+                    ceiling = sizes.lastIndex { $0.side <= start } ?? 0
+                    ceilingChanged = Date()
+                }
+                let speed = NetworkSpeed.text(NetworkSpeed.shared.estimate(metered: model.metered))
+                log("\(info.videoId): plays from the files, \(picked ? "only" : "starting at") \(start)p (\(model.metered ? "mobile data" : "Wi-Fi") lately: \(speed))")
                 let item = AVPlayerItem(asset: asset)
                 item.preferredForwardBufferDuration = 0
                 item.startsOnFirstEligibleVariant = true
@@ -341,9 +372,13 @@ final class PlayerModel {
             time = position
             if seekTarget != nil { seekTarget = position }
         }
+        measuredUpTo = (0, 0)
         try? AVAudioSession.sharedInstance().setActive(true)
         player.defaultRate = Float(speed)
-        player.playImmediately(atRate: Float(speed))
+        // Plays once enough has loaded to go on without stopping (rather than at
+        // the first frame, which stopped again at the first slow moment). The
+        // watchdog starts it anyway if the player is too careful (see checkWaiting).
+        player.play()
         recordHistory(force: true)
         updateNowPlaying()
         loadArtwork()
@@ -407,7 +442,8 @@ final class PlayerModel {
     func resume() {
         cancelCountdown()
         try? AVAudioSession.sharedInstance().setActive(true)
-        player.playImmediately(atRate: Float(boosted ? 2 : speed))
+        player.defaultRate = Float(speed)
+        if boosted { player.rate = 2 } else { player.play() }
     }
 
     func pause() {
@@ -489,10 +525,14 @@ final class PlayerModel {
 
     func setQuality(_ value: VideoQuality) {
         quality = value
-        if source == .files, !playingOffline, effectiveQuality.rawValue > 1080, let stream, stream.hlsURL != nil, let video {
-            // Sharper than the files go: YouTube's HLS, from where it was.
-            source = .hls
-            reload(video, at: time, reuse: stream)
+        stalls = 0
+        if source == .files, !playingOffline, let stream, let video, player.currentItem != nil {
+            // From the files a size picked by hand is the only one in the playlist
+            // (and Auto brings them all back): opened again from where it was.
+            // Sharper than the files go is YouTube's HLS.
+            if effectiveQuality.rawValue > 1080, stream.hlsURL != nil { source = .hls }
+            log("\(video.id): quality \(value.label) at \(Format.clock(seekTarget ?? time))")
+            reload(video, at: seekTarget ?? time, reuse: stream)
         } else if stream?.hlsURL != nil || playingOffline {
             applyQuality()
         } else if let video {
@@ -500,6 +540,26 @@ final class PlayerModel {
             play(video, playlistId: queue?.id, startAt: time)
             quality = value
         }
+    }
+
+    /**
+     * The size to start on: what the connection carried lately (720p
+     * before anything was measured), up to [limit]. After a stall, no
+     * sharper than what was playing; after the second, a size below it.
+     */
+    private func startSide(_ sizes: [DashHLS.Size], quality q: VideoQuality, limit: Int) -> Int {
+        guard !sizes.isEmpty else {
+            // Nothing to go by (YouTube's HLS only): as sharp as the setting allows.
+            let start = q == .auto ? (model.metered ? 720 : 1080) : q.rawValue
+            return stalls > 0 ? min(start, stalls == 1 ? 720 : 480) : start
+        }
+        var side = DashHLS.startSide(sizes, bitsPerSecond: NetworkSpeed.shared.estimate(metered: model.metered), limit: limit)
+        if stalls > 0 {
+            let reference = playingSide > 0 ? min(playingSide, side) : side
+            let below = sizes.last { $0.side < reference }?.side ?? reference
+            side = stalls == 1 ? reference : below
+        }
+        return side
     }
 
     /** What to play at: the one picked for this video, or the setting for this network. */
@@ -511,6 +571,13 @@ final class PlayerModel {
 
     private func applyQuality() {
         guard let item = player.currentItem else { return }
+        if FilesPlayback.isFiles(item) {
+            // The playlist holds what may play (one size, when picked by hand);
+            // on Auto, how far up it may go now is KTube's (see stepUp).
+            item.preferredMaximumResolution = .zero
+            item.preferredPeakBitRate = ladder.indices.contains(ceiling) ? Double(ladder[ceiling].peak) + 1000 : 0
+            return
+        }
         let q = effectiveQuality
         if q == .auto {
             item.preferredMaximumResolution = .zero
@@ -1035,6 +1102,14 @@ final class PlayerModel {
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.finished() }
         }
+        if let stallObserver { NotificationCenter.default.removeObserver(stallObserver) }
+        stallObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stalled(item) }
+        }
+        if let accessLogObserver { NotificationCenter.default.removeObserver(accessLogObserver) }
+        accessLogObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.newAccessLogEntryNotification, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.switched(item) }
+        }
         itemObservations.append(item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let status = item.status
             let message = item.error?.localizedDescription
@@ -1054,8 +1129,94 @@ final class PlayerModel {
             DispatchQueue.main.async {
                 guard let self, size.width > 0, size.height > 0 else { return }
                 self.videoAspect = size.width / size.height
+                guard self.player.currentItem === item, !self.playingOffline else { return }
+                // A change of size on screen, for the playback log.
+                let side = Int(min(size.width, size.height).rounded())
+                if side != self.playingSide {
+                    let what = self.playingSide == 0 ? "showing" : (side > self.playingSide ? "up to" : "down to")
+                    self.log("\(self.video?.id ?? "-"): \(what) \(side)p at \(Format.clock(self.time)) (\(NetworkSpeed.text(self.measuredSpeed)), \(Self.seconds(self.loadedAhead(item))) loaded ahead)")
+                    self.playingSide = side
+                }
             }
         })
+    }
+
+    // ------------------------------------------------------- steady sizes --
+
+    /** How many seconds are loaded from where it plays on. */
+    private func loadedAhead(_ item: AVPlayerItem) -> Double {
+        let now = item.currentTime().seconds
+        guard now.isFinite else { return 0 }
+        let range = item.loadedTimeRanges.map(\.timeRangeValue).first {
+            $0.start.seconds - 0.5 <= now && now <= ($0.start + $0.duration).seconds
+        }
+        return range.map { max(0, ($0.start + $0.duration).seconds - now) } ?? 0
+    }
+
+    private static func seconds(_ value: Double) -> String {
+        String(format: "%.1f s", value)
+    }
+
+    /** How much to keep loaded ahead once it plays: a lot on Wi-Fi, less on mobile data. */
+    private var aheadTarget: TimeInterval { model.metered ? 40 : 90 }
+
+    /** The player stopped to load: noted, so Auto doesn't step up again soon. */
+    private func stalled(_ item: AVPlayerItem) {
+        guard player.currentItem === item else { return }
+        lastStall = Date()
+        log("\(video?.id ?? "-"): stopped to load at \(Format.clock(time)) (\(NetworkSpeed.text(measuredSpeed)), \(Self.seconds(loadedAhead(item))) loaded ahead)")
+    }
+
+    /**
+     * The player began a new stretch in its access log, as it does when it
+     * changes size. When it went down by itself, the most Auto may go up to
+     * comes down with it: going back up waits for stepUp, so it doesn't go
+     * up and down every few seconds.
+     */
+    private func switched(_ item: AVPlayerItem) {
+        guard player.currentItem === item, ladder.indices.contains(ceiling),
+              let indicated = item.accessLog()?.events.last?.indicatedBitrate, indicated > 0,
+              let index = ladder.lastIndex(where: { Double($0.peak) <= indicated + 1000 }), index < ceiling else { return }
+        ceiling = index
+        ceilingChanged = Date()
+        item.preferredPeakBitRate = Double(ladder[index].peak) + 1000
+    }
+
+    /**
+     * Every second while it plays: the speed the player measures (now and
+     * then kept for the next video), and on Auto one size up, once it has
+     * been playing at this size for a while, nothing stopped lately, plenty
+     * is loaded ahead and the speed carries the next size easily.
+     */
+    private func monitor(_ item: AVPlayerItem) {
+        guard !playingOffline, !player.isExternalPlaybackActive else { return }
+        if let measured = NetworkSpeed.measured(item, after: measuredUpTo) {
+            measuredUpTo = (measured.events, measured.bytes)
+            measuredSpeed = measured.speed
+            if Date().timeIntervalSince(speedNoted) >= 10 {
+                speedNoted = Date()
+                NetworkSpeed.shared.note(measured.speed, metered: model.metered)
+            }
+        }
+        if rolling, item.preferredForwardBufferDuration == 0 {
+            // Only once it plays, so the start isn't kept waiting for it.
+            item.preferredForwardBufferDuration = aheadTarget
+        }
+        stepUp(item)
+    }
+
+    private func stepUp(_ item: AVPlayerItem) {
+        guard rolling, quality == .auto, ladder.indices.contains(ceiling + 1) else { return }
+        let now = Date()
+        guard now.timeIntervalSince(ceilingChanged) >= 12, now.timeIntervalSince(lastStall) >= 30 else { return }
+        let ahead = loadedAhead(item)
+        guard ahead >= 20, let speed = measuredSpeed ?? NetworkSpeed.shared.estimate(metered: model.metered) else { return }
+        let next = ladder[ceiling + 1]
+        guard DashHLS.carriesEasily(speed, next) else { return }
+        ceiling += 1
+        ceilingChanged = now
+        item.preferredPeakBitRate = Double(next.peak) + 1000
+        log("\(video?.id ?? "-"): may go up to \(next.side)p (\(NetworkSpeed.text(speed)), \(Self.seconds(ahead)) loaded ahead)")
     }
 
     private func loadAudioChoices(_ item: AVPlayerItem) async {
@@ -1088,7 +1249,10 @@ final class PlayerModel {
             error = message ?? "The video stopped loading."
             return
         }
-        if stalled { stalls += 1 }
+        if stalled {
+            stalls += 1
+            lastStall = Date()
+        }
         // A jump that didn't load carries on at the jump, not where it was.
         let position = seekTarget ?? time
         let expired = (stream?.expiresAt ?? .distantFuture) < Date().addingTimeInterval(60)
@@ -1161,6 +1325,7 @@ final class PlayerModel {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self, !Task.isCancelled, self.player.currentItem === item else { return }
                 self.checkWaiting(item)
+                self.monitor(item)
             }
         }
     }
@@ -1188,6 +1353,15 @@ final class PlayerModel {
         if loaded > waitLoaded + 0.2 {
             waitLoaded = loaded
             waitProgress = now
+        }
+        // At the start or after a jump the player waits until it thinks it can
+        // go on without stopping; with a good few seconds there, it can.
+        let ahead = loadedAhead(item)
+        if firstRoll || seekTarget != nil, now.timeIntervalSince(since) >= 2.5, ahead >= 6 {
+            log("\(video?.id ?? "-"): starting with \(Self.seconds(ahead)) loaded after waiting \(Self.seconds(now.timeIntervalSince(since)))")
+            waitStart = nil
+            player.playImmediately(atRate: Float(boosted ? 2 : speed))
+            return
         }
         // A jump out of what was loaded, with nothing new for 6 s.
         if seekTarget != nil, seekOutside, now.timeIntervalSince(progress) >= 6, now.timeIntervalSince(seekStarted) >= 6 {

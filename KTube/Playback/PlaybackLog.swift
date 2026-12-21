@@ -57,7 +57,8 @@ final class PlaybackLog {
         let network = AppModel.shared.metered ? "mobile data" : "Wi-Fi"
         let settings = AppModel.shared.settings.settings
         let quality = "quality \(settings.quality.label), on mobile data \(settings.cellularQuality.label)"
-        return (["KTube \(version) (\(build)), \(Self.model), iOS \(device.systemVersion), \(network), \(quality)"] + lines).joined(separator: "\n")
+        let speeds = "speed lately: Wi-Fi \(NetworkSpeed.text(NetworkSpeed.shared.estimate(metered: false))), mobile data \(NetworkSpeed.text(NetworkSpeed.shared.estimate(metered: true)))"
+        return (["KTube \(version) (\(build)), \(Self.model), iOS \(device.systemVersion), \(network), \(quality)", speeds] + lines).joined(separator: "\n")
     }
 
     /** The phone's model name, such as iPhone16,1. */

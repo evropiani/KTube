@@ -87,7 +87,8 @@ public enum PlayerParser {
             initRange: range("initRange"),
             indexRange: range("indexRange"),
             audioTrackName: track["displayName"].string,
-            isDefaultAudioTrack: track["audioIsDefault"].bool ?? true
+            isDefaultAudioTrack: track["audioIsDefault"].bool ?? true,
+            averageBitrate: raw["averageBitrate"].int
         )
     }
 

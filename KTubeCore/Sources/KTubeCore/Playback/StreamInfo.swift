@@ -7,7 +7,10 @@ public struct StreamFormat: Codable, Hashable, Sendable {
     public var mimeType: String
     /** "avc1.640028", "mp4a.40.2", "vp09…", "opus". */
     public var codecs: String
+    /** YouTube's figure for the format: close to its peak, what the busiest few seconds need. */
     public var bitrate: Int
+    /** What it needs on average over the whole video (bits per second), when YouTube says. */
+    public var averageBitrate: Int?
     public var width: Int?
     public var height: Int?
     public var fps: Int?
@@ -35,12 +38,13 @@ public struct StreamFormat: Codable, Hashable, Sendable {
         return codecs.hasPrefix("mp4a")
     }
 
-    public init(itag: Int, url: URL, mimeType: String, codecs: String, bitrate: Int, width: Int? = nil, height: Int? = nil, fps: Int? = nil, contentLength: Int64? = nil, qualityLabel: String? = nil, audioSampleRate: Int? = nil, durationMs: Int? = nil, initRange: ClosedRange<Int64>? = nil, indexRange: ClosedRange<Int64>? = nil, audioTrackName: String? = nil, isDefaultAudioTrack: Bool = true) {
+    public init(itag: Int, url: URL, mimeType: String, codecs: String, bitrate: Int, width: Int? = nil, height: Int? = nil, fps: Int? = nil, contentLength: Int64? = nil, qualityLabel: String? = nil, audioSampleRate: Int? = nil, durationMs: Int? = nil, initRange: ClosedRange<Int64>? = nil, indexRange: ClosedRange<Int64>? = nil, audioTrackName: String? = nil, isDefaultAudioTrack: Bool = true, averageBitrate: Int? = nil) {
         self.itag = itag
         self.url = url
         self.mimeType = mimeType
         self.codecs = codecs
         self.bitrate = bitrate
+        self.averageBitrate = averageBitrate
         self.width = width
         self.height = height
         self.fps = fps
@@ -52,6 +56,18 @@ public struct StreamFormat: Codable, Hashable, Sendable {
         self.indexRange = indexRange
         self.audioTrackName = audioTrackName
         self.isDefaultAudioTrack = isDefaultAudioTrack
+    }
+
+    /**
+     * What it needs on average (bits per second): YouTube's figure, or its
+     * size over its length, or else its peak.
+     */
+    public var averageNeed: Int {
+        if let averageBitrate, averageBitrate > 0 { return averageBitrate }
+        if let contentLength, let durationMs, durationMs > 0, contentLength > 0 {
+            return Int(Double(contentLength) * 8 / (Double(durationMs) / 1000))
+        }
+        return bitrate
     }
 
     /** The size in bytes, given or worked out from the bitrate. */

@@ -159,22 +159,81 @@ public enum DashHLS {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    // -------------------------------------------------------------- sizes --
+
+    /** One size a video can play at, with what it needs, sound included (bits per second). */
+    public struct Size: Equatable, Sendable {
+        public let itag: Int
+        /** The shorter side: 1080 for 1920×1080, and for an upright 1080×1920 too. */
+        public let side: Int
+        /** For the busiest few seconds: the playlist's BANDWIDTH. */
+        public let peak: Int
+        /** Over the whole video: the playlist's AVERAGE-BANDWIDTH. */
+        public let average: Int
+    }
+
+    static func side(_ f: StreamFormat) -> Int { min(f.width ?? 0, f.height ?? 0) }
+
+    /** What a size needs with the audio: its peak, and its average (never above the peak). */
+    static func needs(_ video: StreamFormat, _ audio: StreamFormat) -> (peak: Int, average: Int) {
+        let peak = max(1, video.bitrate + audio.bitrate)
+        return (peak, min(peak, max(1, video.averageNeed + audio.averageNeed)))
+    }
+
+    /** The video sizes, those above [dropAbove] left out if given (unless that leaves none). */
+    static func kept(_ choice: Choice, dropAbove: Int?) -> [StreamFormat] {
+        guard let dropAbove else { return choice.videos }
+        let kept = choice.videos.filter { side($0) <= dropAbove }
+        return kept.isEmpty ? choice.videos : kept
+    }
+
+    /** The sizes a master playlist made with [dropAbove] offers, smallest first. */
+    public static func sizes(_ choice: Choice, dropAbove: Int? = nil) -> [Size] {
+        kept(choice, dropAbove: dropAbove)
+            .map { v in
+                let need = needs(v, choice.audio)
+                return Size(itag: v.itag, side: side(v), peak: need.peak, average: need.average)
+            }
+            .sorted { $0.side < $1.side }
+    }
+
+    /** A connection this fast carries [size] with room to spare, to start on or stay at. */
+    public static func carries(_ bitsPerSecond: Double, _ size: Size) -> Bool {
+        Double(size.average) * 1.5 <= bitsPerSecond
+    }
+
+    /** A connection this fast carries [size] with more room still: enough to step up to it. */
+    public static func carriesEasily(_ bitsPerSecond: Double, _ size: Size) -> Bool {
+        Double(size.average) * 1.8 <= bitsPerSecond && Double(size.peak) <= bitsPerSecond
+    }
+
+    /**
+     * The size to start on, up to [limit]: the biggest that [bitsPerSecond]
+     * (what the connection managed lately) carries, the smallest if none
+     * does; [unknown] while nothing has been measured yet.
+     */
+    public static func startSide(_ sizes: [Size], bitsPerSecond: Double?, limit: Int, unknown: Int = 720) -> Int {
+        let allowed = sizes.filter { $0.side <= limit }
+        guard let smallest = allowed.first ?? sizes.first else { return min(limit, unknown) }
+        guard let bitsPerSecond, bitsPerSecond > 0 else {
+            return allowed.last { $0.side <= unknown }?.side ?? smallest.side
+        }
+        return allowed.last { carries(bitsPerSecond, $0) }?.side ?? smallest.side
+    }
+
     /**
      * The master playlist: one version per video size, all with the audio,
      * the one to start with first (the biggest up to [maxShortSide], nil:
      * 1080p), the sizes above [dropAbove] left out if given (unless that
-     * leaves none). [uri] names each format's own playlist.
+     * leaves none). [single]: that one size only, so the player never
+     * changes it (a quality picked by hand). [uri] names each format's own
+     * playlist.
      */
-    public static func masterPlaylist(_ choice: Choice, maxShortSide: Int?, dropAbove: Int? = nil, uri: (StreamFormat) -> String) -> String {
-        func side(_ f: StreamFormat) -> Int { min(f.width ?? 0, f.height ?? 0) }
-        var videos = choice.videos
-        if let dropAbove {
-            let kept = videos.filter { side($0) <= dropAbove }
-            if !kept.isEmpty { videos = kept }
-        }
+    public static func masterPlaylist(_ choice: Choice, maxShortSide: Int?, dropAbove: Int? = nil, single: Bool = false, uri: (StreamFormat) -> String) -> String {
+        let videos = kept(choice, dropAbove: dropAbove)
         let limit = maxShortSide ?? 1080
         let first = videos.filter { side($0) <= limit }.max { side($0) < side($1) } ?? videos.min { side($0) < side($1) }
-        let ordered = (first.map { [$0] } ?? []) + videos.filter { $0 != first }
+        let ordered = (first.map { [$0] } ?? []) + (single ? [] : videos.filter { $0 != first })
         let audio = choice.audio
         var lines = [
             "#EXTM3U",
@@ -183,7 +242,10 @@ public enum DashHLS {
             "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Default\",DEFAULT=YES,AUTOSELECT=YES,URI=\"\(uri(audio))\"",
         ]
         for v in ordered {
-            var info = "#EXT-X-STREAM-INF:BANDWIDTH=\(max(1, v.bitrate + audio.bitrate)),CODECS=\"\(v.codecs),\(audio.codecs)\""
+            // The peak as BANDWIDTH, as the HLS rules ask, and what it needs on average:
+            // with the peak alone a size looks heavier than it is.
+            let need = needs(v, audio)
+            var info = "#EXT-X-STREAM-INF:BANDWIDTH=\(need.peak),AVERAGE-BANDWIDTH=\(need.average),CODECS=\"\(v.codecs),\(audio.codecs)\""
             if let w = v.width, let h = v.height { info += ",RESOLUTION=\(w)x\(h)" }
             if let fps = v.fps, fps > 0 { info += ",FRAME-RATE=\(fps)" }
             info += ",AUDIO=\"audio\""

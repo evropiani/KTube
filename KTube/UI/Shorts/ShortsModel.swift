@@ -359,10 +359,16 @@ final class ShortsModel {
     private func makeItem(_ info: StreamInfo, source: StreamSource) throws -> (AVPlayerItem, StreamSource) {
         let agent = info.client.streamUserAgent
         let q = quality
-        // Start as sharp as the setting allows (Auto: 1080p, 720p on mobile data);
-        // a fixed setting is also the most it may climb to.
-        let start = q == .auto ? (AppModel.shared.metered ? 720 : 1080) : q.rawValue
+        let metered = AppModel.shared.metered
+        // Start on what the connection carried lately (see NetworkSpeed), up to
+        // the setting (Auto: 1080p, 720p on mobile data); a fixed setting is
+        // also the most it may climb to.
+        let limit = q == .auto ? (metered ? 720 : 1080) : q.rawValue
         let cap = q == .auto ? nil : q.rawValue
+        var start = limit
+        if qualityOverride == nil, limit <= 1080, let choice = DashHLS.choice(info) {
+            start = DashHLS.startSide(DashHLS.sizes(choice, dropAbove: cap), bitsPerSecond: NetworkSpeed.shared.estimate(metered: metered), limit: limit)
+        }
         // YouTube's plain files (up to 1080p); sharper, as asked, is YouTube's HLS.
         if source == .files, q.rawValue <= 1080 || info.hlsURL == nil,
            let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: cap) {
@@ -553,6 +559,14 @@ final class ShortsModel {
             }
         }
         if seconds > 0.05, slot.player.timeControlStatus == .playing, !ready { ready = true }
+        // Now and then, what the player measured while loading: where the next video starts (see NetworkSpeed).
+        if let item = slot.player.currentItem, Date().timeIntervalSince(slot.speedChecked) >= 5 {
+            slot.speedChecked = Date()
+            if let measured = NetworkSpeed.measured(item, after: slot.measuredUpTo) {
+                slot.measuredUpTo = (measured.events, measured.bytes)
+                NetworkSpeed.shared.note(measured.speed, metered: AppModel.shared.metered)
+            }
+        }
         if !cues.isEmpty {
             let next = WebVTT.cue(in: cues, at: seconds)
             if next != cue { cue = next }
@@ -840,6 +854,9 @@ final class ShortSlot {
     let opened = Date()
     var played = false
     var errorObserver: NSObjectProtocol?
+    /** How much of the player's access log was counted for NetworkSpeed, and when it was last looked at. */
+    var measuredUpTo: (events: Int, bytes: Int64) = (0, 0)
+    var speedChecked = Date.distantPast
     /** A jump that hasn't finished yet. */
     var seekTarget: Double?
 
