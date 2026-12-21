@@ -18,7 +18,7 @@ enum ScreenshotDriver {
     /** "homescrollold": the pages turn with landscape full screen as before 1.8.5, to compare. */
     static var keepOff = false
 
-    /** Lists' places (their scroll views and top rows), by their scrollProbeName. */
+    /** Lists' places (their scroll views), by their scrollProbeName. */
     static var places: [String: WeakPlace] = [:]
 
     final class WeakPlace {
@@ -214,7 +214,7 @@ enum ScreenshotDriver {
         guard let found else {
             return "keep=\(!keepOff) home list not found or short: content=\(Int(places["home"]?.place?.scroll?.contentSize.height ?? -1))"
         }
-        let (place, scroll) = found
+        let scroll = found.1
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         // A swipe at a time, so every row on the way is laid out, as with a finger.
         let target = min(2400, scroll.contentSize.height - scroll.bounds.height - 100)
@@ -226,7 +226,6 @@ enum ScreenshotDriver {
         }
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         let before = scroll.contentOffset.y
-        let topBefore = place.topId ?? "-"
         let content = scroll.contentSize.height
         model.play(testVideo)
         try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -241,18 +240,16 @@ enum ScreenshotDriver {
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         let now = places["home"]?.place?.scroll
         let after = now?.contentOffset.y ?? -1
-        let topAfter = place.topId ?? "-"
         return [
             "keep=\(!keepOff)",
-            "before=\(Int(before)) top=\(topBefore)",
+            "before=\(Int(before))",
             "landscape=\(Int(wide))",
             "window=\(Int(window.width))x\(Int(window.height))",
             "list=\(Int(list.width))x\(Int(list.height))",
-            "after=\(Int(after)) top=\(topAfter)",
+            "after=\(Int(after))",
             "content=\(Int(content))->\(Int(now?.contentSize.height ?? -1))",
             "same-list=\(now === scroll)",
-            "same-video=\(topBefore == topAfter)",
-            "kept=\(now === scroll && topBefore == topAfter && abs(after - before) < 2)",
+            "kept=\(now === scroll && abs(after - before) < 2)",
         ].joined(separator: " ")
     }
 

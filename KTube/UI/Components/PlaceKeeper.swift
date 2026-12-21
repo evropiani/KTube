@@ -4,22 +4,18 @@ import UIKit
 /**
  * Keeps a list's place through landscape full screen. The whole window turns
  * with the video, the lists under the player are laid out again (SwiftUI
- * re-guesses the heights of the rows above), and coming back upright Home
- * showed its top. Each list remembers where it was and which video was at its
- * top when full screen began, and goes back there once the phone is upright
- * again: to the same spot if that still shows the same video, else to that
- * video.
+ * re-guesses the heights of the rows), and coming back upright Home had moved,
+ * often to near its top. Each list remembers where it was when full screen
+ * began and goes back there once the phone is upright again. The pages keep
+ * their upright width meanwhile (MainUI), so the rows above still add up to
+ * the same spot.
  */
 @MainActor
 final class PlaceKeeper {
     /** The list's UIKit scroll view, found by ScrollFinder. */
     weak var scroll: UIScrollView?
-    /** Scrolls the list to a row. */
-    var proxy: ScrollViewProxy?
-    /** The row at the top of the list, kept by SwiftUI's scroll position. */
-    var topId: String?
 
-    private var held: (id: String?, offset: CGFloat)?
+    private var held: CGFloat?
 
     private final class Entry {
         weak var keeper: PlaceKeeper?
@@ -60,7 +56,7 @@ final class PlaceKeeper {
             held = nil
             return
         }
-        held = (topId, scroll.contentOffset.y)
+        held = scroll.contentOffset.y
     }
 
     private func restore() {
@@ -69,16 +65,9 @@ final class PlaceKeeper {
         guard let scroll, !scroll.isTracking else { return }
         let top = -scroll.adjustedContentInset.top
         let bottom = max(top, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
-        let target = min(max(held.offset, top), bottom)
+        let target = min(max(held, top), bottom)
         if abs(scroll.contentOffset.y - target) > 1 {
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: target), animated: false)
-        }
-        // The same spot shows the same video only if the rows above still add up; if not, go to the video.
-        guard let id = held.id else { return }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            guard let self, self.topId != id else { return }
-            self.proxy?.scrollTo(id, anchor: .top)
         }
     }
 }
