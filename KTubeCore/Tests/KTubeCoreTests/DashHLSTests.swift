@@ -66,9 +66,9 @@ final class DashHLSTests: XCTestCase {
         XCTAssertEqual(lines.last, "#EXT-X-ENDLIST")
     }
 
-    func format(_ itag: Int, _ mime: String, _ codecs: String, w: Int? = nil, h: Int? = nil, fps: Int? = nil, bitrate: Int, average: Int? = nil, ranges: Bool = true, track: String? = nil, isDefault: Bool = true) -> StreamFormat {
-        StreamFormat(itag: itag, url: URL(string: "https://example.com/\(itag)")!, mimeType: mime, codecs: codecs, bitrate: bitrate, width: w, height: h, fps: fps,
-                     initRange: ranges ? 0...700 : nil, indexRange: ranges ? 701...2000 : nil, audioTrackName: track, isDefaultAudioTrack: isDefault, averageBitrate: average)
+    func format(_ itag: Int, _ mime: String, _ codecs: String, w: Int? = nil, h: Int? = nil, fps: Int? = nil, bitrate: Int, average: Int? = nil, ranges: Bool = true, track: String? = nil, isDefault: Bool = true, language: String? = nil) -> StreamFormat {
+        StreamFormat(itag: itag, url: URL(string: "https://example.com/\(itag)\(language.map { "?lang=\($0)" } ?? "")")!, mimeType: mime, codecs: codecs, bitrate: bitrate, width: w, height: h, fps: fps,
+                     initRange: ranges ? 0...700 : nil, indexRange: ranges ? 701...2000 : nil, audioTrackName: track, isDefaultAudioTrack: isDefault, averageBitrate: average, audioLanguage: language)
     }
 
     var youTubeLike: [StreamFormat] {
@@ -101,11 +101,48 @@ final class DashHLSTests: XCTestCase {
             g.indexRange = nil
             return g
         })))
-        // Dubbed: two languages.
-        let dubbed = youTubeLike + [format(140, "audio/mp4", "mp4a.40.2", bitrate: 130_000, track: "Deutsch", isDefault: false)]
-        var original = dubbed
-        original[7].audioTrackName = "English original"
-        XCTAssertNil(DashHLS.choice(StreamInfo(videoId: "x", formats: original)))
+        XCTAssertEqual(DashHLS.whyNot(StreamInfo(videoId: "x", isLive: true, formats: youTubeLike)), "live")
+        XCTAssertEqual(DashHLS.whyNot(StreamInfo(videoId: "x", formats: youTubeLike.filter { !$0.hasVideo })), "no H.264 video with an index")
+        XCTAssertEqual(DashHLS.whyNot(StreamInfo(videoId: "x", formats: youTubeLike.filter { $0.hasVideo })), "no AAC audio with an index")
+        XCTAssertNil(DashHLS.whyNot(StreamInfo(videoId: "x", formats: youTubeLike)))
+    }
+
+    /** A dubbed video as YouTube sends it: every language's AAC file is itag 140; none marked the default. */
+    var dubbed: [StreamFormat] {
+        youTubeLike.filter { $0.hasVideo } + [
+            format(140, "audio/mp4", "mp4a.40.2", bitrate: 130_000, track: "German (Germany) dubbed-auto", isDefault: false, language: "de-DE"),
+            format(140, "audio/mp4", "mp4a.40.2", bitrate: 130_000, track: "English (United States) original", isDefault: false, language: "en-US"),
+            format(139, "audio/mp4", "mp4a.40.5", bitrate: 49_000, track: "English (United States) original", isDefault: false, language: "en-US"),
+            format(140, "audio/mp4", "mp4a.40.2", bitrate: 130_000, track: "Spanish (Spain) dubbed-auto", isDefault: false, language: "es-ES"),
+        ]
+    }
+
+    func testDubbedPlaysFromTheFiles() throws {
+        let choice = try XCTUnwrap(DashHLS.choice(StreamInfo(videoId: "x", formats: dubbed)))
+        // The original first, the best of each language, then the dubs as YouTube lists them.
+        XCTAssertEqual(choice.audios.map(\.audioLanguage), ["en-US", "de-DE", "es-ES"])
+        XCTAssertEqual(choice.audio.audioLanguage, "en-US")
+        XCTAssertEqual(choice.audio.itag, 140)
+        // Each language's playlist has a name of its own.
+        XCTAssertEqual(choice.audios.map { DashHLS.key($0, in: choice) }, ["140", "140-1", "140-2"])
+        XCTAssertEqual(DashHLS.key(choice.videos[0], in: choice), "134")
+
+        let uri: (StreamFormat) -> String = { "ktube-files://local/t/\(DashHLS.key($0, in: choice)).m3u8" }
+        let master = DashHLS.masterPlaylist(choice, maxShortSide: 720, uri: uri)
+        let audio = master.split(separator: "\n").filter { $0.hasPrefix("#EXT-X-MEDIA:") }
+        XCTAssertEqual(audio.count, 3)
+        XCTAssertEqual(String(audio[0]), "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"English (United States) original\",LANGUAGE=\"en-US\",DEFAULT=YES,AUTOSELECT=YES,URI=\"ktube-files://local/t/140.m3u8\"")
+        XCTAssertTrue(audio[1].contains("NAME=\"German (Germany) dubbed-auto\",LANGUAGE=\"de-DE\",DEFAULT=NO,AUTOSELECT=NO,URI=\"ktube-files://local/t/140-1.m3u8\""))
+        // The language asked for in Settings starts instead; one that isn't there, the original.
+        let german = DashHLS.masterPlaylist(choice, maxShortSide: 720, audio: .language("de"), uri: uri)
+        XCTAssertTrue(german.contains("NAME=\"German (Germany) dubbed-auto\",LANGUAGE=\"de-DE\",DEFAULT=YES,AUTOSELECT=YES"))
+        XCTAssertTrue(german.contains("NAME=\"English (United States) original\",LANGUAGE=\"en-US\",DEFAULT=NO"))
+        XCTAssertEqual(DashHLS.startAudio(choice, preference: .language("fr")), choice.audio)
+        XCTAssertEqual(DashHLS.startAudio(choice, preference: .language("en")), choice.audio)
+        // One language: as before.
+        let plain = try XCTUnwrap(DashHLS.choice(StreamInfo(videoId: "x", formats: youTubeLike)))
+        XCTAssertEqual(plain.audios.count, 1)
+        XCTAssertEqual(DashHLS.key(plain.audio, in: plain), "140")
     }
 
     func testMasterPlaylist() throws {

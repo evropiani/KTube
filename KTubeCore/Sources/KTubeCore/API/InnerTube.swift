@@ -31,6 +31,8 @@ public enum InnerTubeError: Error, LocalizedError, Equatable {
 public actor InnerTube {
     public private(set) var session: WebSession
     let urlSession: URLSession
+    /** For a request sent again when the first hangs (see Hedged): connections of its own. */
+    let spareSession: URLSession
     private var sessionObserver: (@Sendable (WebSession) -> Void)?
     private var bootstrapped = false
     /** The visitor id playback uses: never the signed-in browser's, so watching isn't tied to it. */
@@ -44,7 +46,7 @@ public actor InnerTube {
 
     public init(session: WebSession = WebSession(), urlSession: URLSession? = nil) {
         self.session = session
-        self.urlSession = urlSession ?? {
+        func make() -> URLSession {
             let config = URLSessionConfiguration.ephemeral
             // Cookies are handled by hand: only the account's own are sent,
             // and none are kept from responses unless the account already had them.
@@ -53,7 +55,9 @@ public actor InnerTube {
             config.timeoutIntervalForRequest = 20
             config.requestCachePolicy = .reloadIgnoringLocalCacheData
             return URLSession(configuration: config)
-        }()
+        }
+        self.urlSession = urlSession ?? make()
+        self.spareSession = urlSession ?? make()
     }
 
     public func setRestrictedMode(_ on: Bool) {
@@ -225,7 +229,15 @@ public actor InnerTube {
                 }
             }
         }
-        let (data, response) = try await urlSession.data(for: request)
+        let (data, response): (Data, URLResponse)
+        if endpoint == "player" {
+            // Asking which streams a video has sometimes hangs for about 8 s: asked
+            // again over other connections after 2.5 s, whichever answers first.
+            let answer = try await Hedged.data(for: request, first: urlSession, second: spareSession, after: 2.5)
+            (data, response) = (answer.data, answer.response)
+        } else {
+            (data, response) = try await urlSession.data(for: request)
+        }
         if isWeb { absorbCookies(response) }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw InnerTubeError.http(http.statusCode)

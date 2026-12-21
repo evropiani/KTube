@@ -88,7 +88,8 @@ public enum PlayerParser {
             indexRange: range("indexRange"),
             audioTrackName: track["displayName"].string,
             isDefaultAudioTrack: track["audioIsDefault"].bool ?? true,
-            averageBitrate: raw["averageBitrate"].int
+            averageBitrate: raw["averageBitrate"].int,
+            audioLanguage: track["id"].string.flatMap { $0.split(separator: ".").first.map(String.init) }
         )
     }
 

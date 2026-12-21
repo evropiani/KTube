@@ -10,7 +10,8 @@ import Foundation
  * AVPlayer fetches from YouTube as usual.
  *
  * AirPlay can't follow a scheme of KTube's own: what's sent to a TV uses
- * YouTube's HLS link as it is.
+ * YouTube's HLS link as it is. A dubbed video's languages are the master's
+ * audio choices, one playlist each (named by DashHLS.key).
  */
 public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     public static let shared = FilesPlayback()
@@ -30,28 +31,33 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
     private var playlists: [String: String] = [:]
     /** Requests waiting for a playlist being made. */
     private var waiting: [String: [AVAssetResourceLoadingRequest]] = [:]
-    private let session: URLSession = {
+    private let session = FilesPlayback.makeSession()
+    /** For the same request again when the first hangs: its own connections. */
+    private let spare = FilesPlayback.makeSession()
+
+    private static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
-        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForRequest = 10
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: config)
-    }()
+    }
 
     /**
      * An asset playing [info] from its files, starting on the biggest size
      * up to [maxShortSide] (nil: 1080p), without the sizes above [dropAbove]
-     * and below [dropBelow] if given; [single]: that size only. Nil when the
-     * video can't be played this way.
+     * and below [dropBelow] if given; [single]: that size only. A dubbed
+     * video starts in the language [audio] asks for. Nil when the video can't
+     * be played this way.
      */
-    public func asset(for info: StreamInfo, maxShortSide: Int?, dropAbove: Int? = nil, dropBelow: Int? = nil, single: Bool = false) -> AVURLAsset? {
+    public func asset(for info: StreamInfo, maxShortSide: Int?, dropAbove: Int? = nil, dropBelow: Int? = nil, single: Bool = false, audio: HLSMaster.AudioPreference = .original) -> AVURLAsset? {
         guard let choice = DashHLS.choice(info) else { return nil }
         let token = UUID().uuidString.lowercased()
         var formats: [String: StreamFormat] = [:]
-        for f in choice.videos + [choice.audio] { formats[String(f.itag)] = f }
-        let master = DashHLS.masterPlaylist(choice, maxShortSide: maxShortSide, dropAbove: dropAbove, dropBelow: dropBelow, single: single) { f in
-            "\(Self.scheme)://local/\(token)/\(f.itag).m3u8"
+        for f in choice.videos + choice.audios { formats[DashHLS.key(f, in: choice)] = f }
+        let master = DashHLS.masterPlaylist(choice, maxShortSide: maxShortSide, dropAbove: dropAbove, dropBelow: dropBelow, single: single, audio: audio) { f in
+            "\(Self.scheme)://local/\(token)/\(DashHLS.key(f, in: choice)).m3u8"
         }
         let agent = info.client.streamUserAgent
         lock.withLock {
@@ -69,7 +75,7 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
         if let first = DashHLS.variantURIs(master).first, let itag = Self.itag(first) {
             prepare(token: token, itag: itag)
         }
-        prepare(token: token, itag: String(choice.audio.itag))
+        prepare(token: token, itag: DashHLS.key(DashHLS.startAudio(choice, preference: audio), in: choice))
         let url = URL(string: "\(Self.scheme)://local/\(token)/master.m3u8")!
         let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPUserAgentKey: agent])
         asset.resourceLoader.setDelegate(self, queue: queue)
@@ -158,9 +164,11 @@ public final class FilesPlayback: NSObject, AVAssetResourceLoaderDelegate, @unch
                     var request = URLRequest(url: format.url)
                     request.setValue(agent, forHTTPHeaderField: "User-Agent")
                     request.setValue("bytes=\(index.lowerBound)-\(index.upperBound)", forHTTPHeaderField: "Range")
-                    let (data, response) = try await self.session.data(for: request)
+                    // Some of these hang for seconds while the same request sent again answers.
+                    let answer = try await Hedged.data(for: request, first: self.session, second: self.spare, after: 1.5)
+                    let (data, response) = (answer.data, answer.response)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    note = "answer \(status), \(data.count) bytes"
+                    note = "answer \(status)\(answer.second ? " to the second request" : ""), \(data.count) bytes"
                     guard status == 206 || status == 200 else {
                         result = .failure(NSError(domain: NSURLErrorDomain, code: status == 403 ? NSURLErrorNoPermissionsToReadFile : NSURLErrorBadServerResponse, userInfo: [NSLocalizedDescriptionKey: "YouTube answered \(status)."]))
                         if status == 403 { break }

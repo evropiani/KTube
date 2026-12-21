@@ -27,27 +27,36 @@ public enum DashHLS {
         }
     }
 
-    /** What a video can play this way: its H.264 sizes (best fps for each) and one AAC audio. */
+    /**
+     * What a video can play this way: its H.264 sizes (best fps for each) and
+     * its AAC audio, one per language for a dubbed video.
+     */
     public struct Choice: Equatable, Sendable {
         public let videos: [StreamFormat]
+        /** The original language (or the only one). */
         public let audio: StreamFormat
+        /** Every language, the original first. */
+        public let audios: [StreamFormat]
+
+        public init(videos: [StreamFormat], audio: StreamFormat, audios: [StreamFormat]? = nil) {
+            self.videos = videos
+            self.audio = audio
+            self.audios = audios ?? [audio]
+        }
     }
 
     /**
      * The formats to play [info] from, or nil when it can't be played this
-     * way: live streams, dubbed videos (their languages are picked in
-     * YouTube's playlists), or files without an index.
+     * way: live streams, or files without an index. Dubbed videos play this
+     * way too: each language is an audio of the playlist, picked in the
+     * player as with YouTube's own playlists. (Until 1.8.6 they went to
+     * YouTube's playlists, whose pieces often didn't come: by late 2026 YouTube
+     * dubs many big channels' videos.)
      */
     public static func choice(_ info: StreamInfo) -> Choice? {
         guard !info.isLive, !info.isUpcoming else { return nil }
-        func indexed(_ f: StreamFormat) -> Bool {
-            guard let i = f.initRange, let x = f.indexRange else { return false }
-            return i.lowerBound == 0 && x.lowerBound > i.upperBound && x.count > 32
-        }
-        let audios = info.formats.filter { !$0.hasVideo && $0.mimeType == "audio/mp4" && $0.codecs.hasPrefix("mp4a") && indexed($0) }
-        // More than one language: YouTube's playlists, where they can be chosen.
-        guard Set(audios.compactMap(\.audioTrackName)).count <= 1 else { return nil }
-        guard let audio = audios.filter(\.isDefaultAudioTrack).max(by: { $0.bitrate < $1.bitrate }) ?? audios.max(by: { $0.bitrate < $1.bitrate }) else { return nil }
+        let audios = audioChoices(info)
+        guard let audio = audios.first else { return nil }
         var best: [Int: StreamFormat] = [:]
         for f in info.formats where f.hasVideo && !f.hasAudio && f.mimeType == "video/mp4" && f.codecs.hasPrefix("avc1") && indexed(f) {
             let side = min(f.width ?? 0, f.height ?? 0)
@@ -57,7 +66,74 @@ public enum DashHLS {
         }
         guard !best.isEmpty else { return nil }
         let videos = best.values.sorted { min($0.width ?? 0, $0.height ?? 0) < min($1.width ?? 0, $1.height ?? 0) }
-        return Choice(videos: videos, audio: audio)
+        return Choice(videos: videos, audio: audio, audios: audios)
+    }
+
+    /** Why [info] can't play from its files (for the Playback log), nil when it can. */
+    public static func whyNot(_ info: StreamInfo) -> String? {
+        if info.isLive || info.isUpcoming { return "live" }
+        if audioChoices(info).isEmpty { return "no AAC audio with an index" }
+        if choice(info) == nil { return "no H.264 video with an index" }
+        return nil
+    }
+
+    private static func indexed(_ f: StreamFormat) -> Bool {
+        guard let i = f.initRange, let x = f.indexRange else { return false }
+        return i.lowerBound == 0 && x.lowerBound > i.upperBound && x.count > 32
+    }
+
+    /** The best AAC audio of each language, the original (or the default) first, then as YouTube lists them. */
+    static func audioChoices(_ info: StreamInfo) -> [StreamFormat] {
+        let audios = info.formats.filter { !$0.hasVideo && $0.mimeType == "audio/mp4" && $0.codecs.hasPrefix("mp4a") && indexed($0) }
+        var order: [String] = []
+        var best: [String: StreamFormat] = [:]
+        for f in audios {
+            let name = f.audioTrackName ?? ""
+            if let have = best[name] {
+                if f.bitrate > have.bitrate { best[name] = f }
+            } else {
+                order.append(name)
+                best[name] = f
+            }
+        }
+        let list = order.compactMap { best[$0] }
+        guard list.count > 1 else { return list }
+        func rank(_ f: StreamFormat) -> Int {
+            if isOriginal(f) { return 2 }
+            return f.isDefaultAudioTrack ? 1 : 0
+        }
+        let top = list.max { rank($0) < rank($1) }!
+        return [top] + list.filter { $0 != top }
+    }
+
+    /** YouTube's track names end in "original", "dubbed", "dubbed-auto" or "descriptive". */
+    static func isOriginal(_ f: StreamFormat) -> Bool {
+        (f.audioTrackName ?? "").lowercased().hasSuffix("original")
+    }
+
+    /**
+     * The audio a dubbed video starts with: the language asked for (its dub,
+     * or the original if that's the language), else the original.
+     */
+    public static func startAudio(_ choice: Choice, preference: HLSMaster.AudioPreference) -> StreamFormat {
+        guard choice.audios.count > 1, case .language(let code) = preference else { return choice.audio }
+        func base(_ code: String) -> String {
+            code.lowercased().split(separator: "-").first.map(String.init) ?? code.lowercased()
+        }
+        let want = base(code)
+        let matching = choice.audios.filter {
+            base($0.audioLanguage ?? "") == want && !($0.audioTrackName ?? "").lowercased().hasSuffix("descriptive")
+        }
+        return matching.first(where: isOriginal) ?? matching.first ?? choice.audio
+    }
+
+    /**
+     * The name a format's playlist goes by: its itag, and for the languages
+     * after the first also its place, as every language's file is itag 140.
+     */
+    public static func key(_ f: StreamFormat, in choice: Choice) -> String {
+        if !f.hasVideo, let index = choice.audios.firstIndex(of: f), index > 0 { return "\(f.itag)-\(index)" }
+        return String(f.itag)
     }
 
     // ------------------------------------------------------------ the index --
@@ -253,7 +329,7 @@ public enum DashHLS {
      * player never changes it (a quality picked by hand). [uri] names each
      * format's own playlist.
      */
-    public static func masterPlaylist(_ choice: Choice, maxShortSide: Int?, dropAbove: Int? = nil, dropBelow: Int? = nil, single: Bool = false, uri: (StreamFormat) -> String) -> String {
+    public static func masterPlaylist(_ choice: Choice, maxShortSide: Int?, dropAbove: Int? = nil, dropBelow: Int? = nil, single: Bool = false, audio preference: HLSMaster.AudioPreference = .original, uri: (StreamFormat) -> String) -> String {
         let videos = kept(choice, dropAbove: dropAbove, dropBelow: dropBelow)
         let limit = maxShortSide ?? 1080
         let first = videos.filter { side($0) <= limit }.max { side($0) < side($1) } ?? videos.min { side($0) < side($1) }
@@ -263,8 +339,22 @@ public enum DashHLS {
             "#EXTM3U",
             "#EXT-X-VERSION:7",
             "#EXT-X-INDEPENDENT-SEGMENTS",
-            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Default\",DEFAULT=YES,AUTOSELECT=YES,URI=\"\(uri(audio))\"",
         ]
+        if choice.audios.count > 1 {
+            // A dubbed video: every language, YouTube's names (the player's menu reads
+            // "original", "dubbed" from them), only the one to start with picked on its own.
+            let start = startAudio(choice, preference: preference)
+            for track in choice.audios {
+                let on = track == start ? "YES" : "NO"
+                let name = (track.audioTrackName ?? "Audio \(track.itag)").replacingOccurrences(of: "\"", with: "'")
+                var line = "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"\(name)\""
+                if let language = track.audioLanguage, !language.isEmpty { line += ",LANGUAGE=\"\(language)\"" }
+                line += ",DEFAULT=\(on),AUTOSELECT=\(on),URI=\"\(uri(track))\""
+                lines.append(line)
+            }
+        } else {
+            lines.append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Default\",DEFAULT=YES,AUTOSELECT=YES,URI=\"\(uri(audio))\"")
+        }
         for v in ordered {
             // The peak as BANDWIDTH, as the HLS rules ask, and what it needs on average:
             // with the peak alone a size looks heavier than it is.

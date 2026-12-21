@@ -24,6 +24,8 @@ public struct StreamFormat: Codable, Hashable, Sendable {
     /** The audio track's language, for videos with several (dubbed) tracks. */
     public var audioTrackName: String?
     public var isDefaultAudioTrack: Bool
+    /** The audio track's language code ("en-US"), from YouTube's track id ("en-US.4"). */
+    public var audioLanguage: String?
 
     public var hasVideo: Bool { mimeType.hasPrefix("video/") && height != nil }
     /** Muxed files carry both: their codecs list a video and an audio codec. */
@@ -38,7 +40,7 @@ public struct StreamFormat: Codable, Hashable, Sendable {
         return codecs.hasPrefix("mp4a")
     }
 
-    public init(itag: Int, url: URL, mimeType: String, codecs: String, bitrate: Int, width: Int? = nil, height: Int? = nil, fps: Int? = nil, contentLength: Int64? = nil, qualityLabel: String? = nil, audioSampleRate: Int? = nil, durationMs: Int? = nil, initRange: ClosedRange<Int64>? = nil, indexRange: ClosedRange<Int64>? = nil, audioTrackName: String? = nil, isDefaultAudioTrack: Bool = true, averageBitrate: Int? = nil) {
+    public init(itag: Int, url: URL, mimeType: String, codecs: String, bitrate: Int, width: Int? = nil, height: Int? = nil, fps: Int? = nil, contentLength: Int64? = nil, qualityLabel: String? = nil, audioSampleRate: Int? = nil, durationMs: Int? = nil, initRange: ClosedRange<Int64>? = nil, indexRange: ClosedRange<Int64>? = nil, audioTrackName: String? = nil, isDefaultAudioTrack: Bool = true, averageBitrate: Int? = nil, audioLanguage: String? = nil) {
         self.itag = itag
         self.url = url
         self.mimeType = mimeType
@@ -56,6 +58,7 @@ public struct StreamFormat: Codable, Hashable, Sendable {
         self.indexRange = indexRange
         self.audioTrackName = audioTrackName
         self.isDefaultAudioTrack = isDefaultAudioTrack
+        self.audioLanguage = audioLanguage
     }
 
     /**

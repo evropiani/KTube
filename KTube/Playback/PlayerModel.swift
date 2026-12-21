@@ -255,7 +255,7 @@ final class PlayerModel {
             } else {
                 let asked = Date()
                 info = try await model.api.player(item.id)
-                log("\(item.id): YouTube answered as \(info.client.name) in \(PlaybackLog.ms(since: asked)); files \(DashHLS.choice(info) != nil ? "yes" : "no"), HLS \(info.hlsURL != nil ? "yes" : "no")")
+                log("\(item.id): YouTube answered as \(info.client.name) in \(PlaybackLog.ms(since: asked)); files \(DashHLS.whyNot(info).map { "no (\($0))" } ?? "yes"), HLS \(info.hlsURL != nil ? "yes" : "no")")
             }
             guard !Task.isCancelled else { return }
             guard info.isPlayable, info.hasStreams else {
@@ -314,7 +314,7 @@ final class PlayerModel {
         if source == .files {
             // The files go up to 1080p (H.264); sharper, as asked, is YouTube's HLS.
             if q.rawValue <= 1080 || info.hlsURL == nil,
-               let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: picked ? nil : min(limit, 1080), dropBelow: lowest, single: picked) {
+               let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: picked ? nil : min(limit, 1080), dropBelow: lowest, single: picked, audio: model.settings.settings.audioPreference) {
                 if !picked, sizes.count > 1 {
                     ladder = sizes
                     ceiling = sizes.lastIndex { $0.side <= start } ?? 0

@@ -323,7 +323,8 @@ final class ShortsModel {
             let (item, used) = try makeItem(info, source: slot.source)
             slot.source = used
             let links = cached ? "links kept" : "YouTube answered as \(info.client.name) in \(PlaybackLog.ms(since: slot.opened))"
-            let from = used == .files ? "the files" : used == .hls ? "YouTube's HLS" : "YouTube's HLS as it is"
+            let why = used == .files ? "" : DashHLS.whyNot(info).map { " (files: \($0))" } ?? ""
+            let from = (used == .files ? "the files" : used == .hls ? "YouTube's HLS" : "YouTube's HLS as it is") + why
             log("Short \(id)\(id == currentId ? "" : " (next)"): \(links), plays from \(from)\(slot.retried ? ", fresh links" : "")")
             item.preferredForwardBufferDuration = id == currentId ? 0 : Self.preloadBuffer
             item.startsOnFirstEligibleVariant = true
@@ -375,7 +376,7 @@ final class ShortsModel {
         }
         // YouTube's plain files (up to 1080p); sharper, as asked, is YouTube's HLS.
         if source == .files, q.rawValue <= 1080 || info.hlsURL == nil,
-           let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: cap, dropBelow: lowest) {
+           let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: cap, dropBelow: lowest, audio: AppModel.shared.settings.settings.audioPreference) {
             return (AVPlayerItem(asset: asset), .files)
         }
         if let hls = info.hlsURL {
