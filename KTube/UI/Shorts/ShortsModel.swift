@@ -366,12 +366,16 @@ final class ShortsModel {
         let limit = q == .auto ? (metered ? 720 : 1080) : q.rawValue
         let cap = q == .auto ? nil : q.rawValue
         var start = limit
+        var lowest: Int?
         if qualityOverride == nil, limit <= 1080, let choice = DashHLS.choice(info) {
-            start = DashHLS.startSide(DashHLS.sizes(choice, dropAbove: cap), bitsPerSecond: NetworkSpeed.shared.estimate(metered: metered), limit: limit)
+            let sizes = DashHLS.sizes(choice, dropAbove: cap)
+            start = DashHLS.startSide(sizes, bitsPerSecond: NetworkSpeed.shared.estimate(metered: metered), limit: limit)
+            // Not the tiny sizes when the start is sharp (see DashHLS.floorSide).
+            lowest = DashHLS.floorSide(sizes, start: start)
         }
         // YouTube's plain files (up to 1080p); sharper, as asked, is YouTube's HLS.
         if source == .files, q.rawValue <= 1080 || info.hlsURL == nil,
-           let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: cap) {
+           let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: cap, dropBelow: lowest) {
             return (AVPlayerItem(asset: asset), .files)
         }
         if let hls = info.hlsURL {

@@ -180,16 +180,26 @@ public enum DashHLS {
         return (peak, min(peak, max(1, video.averageNeed + audio.averageNeed)))
     }
 
-    /** The video sizes, those above [dropAbove] left out if given (unless that leaves none). */
-    static func kept(_ choice: Choice, dropAbove: Int?) -> [StreamFormat] {
-        guard let dropAbove else { return choice.videos }
-        let kept = choice.videos.filter { side($0) <= dropAbove }
-        return kept.isEmpty ? choice.videos : kept
+    /**
+     * The video sizes, those above [dropAbove] and below [dropBelow] left out
+     * if given (unless that leaves none).
+     */
+    static func kept(_ choice: Choice, dropAbove: Int?, dropBelow: Int? = nil) -> [StreamFormat] {
+        var videos = choice.videos
+        if let dropAbove {
+            let kept = videos.filter { side($0) <= dropAbove }
+            if !kept.isEmpty { videos = kept }
+        }
+        if let dropBelow {
+            let kept = videos.filter { side($0) >= dropBelow }
+            if !kept.isEmpty { videos = kept }
+        }
+        return videos
     }
 
-    /** The sizes a master playlist made with [dropAbove] offers, smallest first. */
-    public static func sizes(_ choice: Choice, dropAbove: Int? = nil) -> [Size] {
-        kept(choice, dropAbove: dropAbove)
+    /** The sizes a master playlist made with [dropAbove] and [dropBelow] offers, smallest first. */
+    public static func sizes(_ choice: Choice, dropAbove: Int? = nil, dropBelow: Int? = nil) -> [Size] {
+        kept(choice, dropAbove: dropAbove, dropBelow: dropBelow)
             .map { v in
                 let need = needs(v, choice.audio)
                 return Size(itag: v.itag, side: side(v), peak: need.peak, average: need.average)
@@ -222,15 +232,29 @@ public enum DashHLS {
     }
 
     /**
+     * The smallest size worth offering when starting on [start]: two sizes
+     * below it, and never above 360p. Apple's player sometimes opens on the
+     * smallest size whatever it's told, and climbs from there; on a
+     * connection that carries 1080p, 144p only makes for a blurry start.
+     * Nil: keep them all.
+     */
+    public static func floorSide(_ sizes: [Size], start: Int) -> Int? {
+        let below = sizes.filter { $0.side < start }
+        guard below.count >= 2 else { return nil }
+        let floor = min(360, below[below.count - 2].side)
+        return sizes.contains { $0.side < floor } ? floor : nil
+    }
+
+    /**
      * The master playlist: one version per video size, all with the audio,
      * the one to start with first (the biggest up to [maxShortSide], nil:
-     * 1080p), the sizes above [dropAbove] left out if given (unless that
-     * leaves none). [single]: that one size only, so the player never
-     * changes it (a quality picked by hand). [uri] names each format's own
-     * playlist.
+     * 1080p), the sizes above [dropAbove] and below [dropBelow] left out if
+     * given (unless that leaves none). [single]: that one size only, so the
+     * player never changes it (a quality picked by hand). [uri] names each
+     * format's own playlist.
      */
-    public static func masterPlaylist(_ choice: Choice, maxShortSide: Int?, dropAbove: Int? = nil, single: Bool = false, uri: (StreamFormat) -> String) -> String {
-        let videos = kept(choice, dropAbove: dropAbove)
+    public static func masterPlaylist(_ choice: Choice, maxShortSide: Int?, dropAbove: Int? = nil, dropBelow: Int? = nil, single: Bool = false, uri: (StreamFormat) -> String) -> String {
+        let videos = kept(choice, dropAbove: dropAbove, dropBelow: dropBelow)
         let limit = maxShortSide ?? 1080
         let first = videos.filter { side($0) <= limit }.max { side($0) < side($1) } ?? videos.min { side($0) < side($1) }
         let ordered = (first.map { [$0] } ?? []) + (single ? [] : videos.filter { $0 != first })

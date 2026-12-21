@@ -122,6 +122,8 @@ final class PlayerModel {
     @ObservationIgnored private var ladder: [DashHLS.Size] = []
     @ObservationIgnored private var ceiling = 0
     @ObservationIgnored private var ceilingChanged = Date()
+    /** Until then the player finds its feet (it may open small and climb): its moves down aren't followed. */
+    @ObservationIgnored private var settled = Date()
     @ObservationIgnored private var lastStall = Date.distantPast
     /** The speed the player measured on this video lately (bits per second), and how much of its log was counted. */
     @ObservationIgnored private var measuredSpeed: Double?
@@ -300,19 +302,24 @@ final class PlayerModel {
         // rather than drop). The settings are the most Auto may go up to.
         let picked = quality != .auto
         let limit = q == .auto ? 1080 : q.rawValue
-        let sizes = DashHLS.choice(info).map { DashHLS.sizes($0, dropAbove: picked ? nil : min(limit, 1080)) } ?? []
-        let start = picked ? q.rawValue : startSide(sizes, quality: q, limit: limit)
+        let choice = DashHLS.choice(info)
+        let all = choice.map { DashHLS.sizes($0, dropAbove: picked ? nil : min(limit, 1080)) } ?? []
+        let start = picked ? q.rawValue : startSide(all, quality: q, limit: limit)
+        // Auto: not the tiny sizes when the start is sharp (see DashHLS.floorSide).
+        let lowest = picked ? nil : DashHLS.floorSide(all, start: start)
+        let sizes = choice.map { DashHLS.sizes($0, dropAbove: picked ? nil : min(limit, 1080), dropBelow: lowest) } ?? []
         ladder = []
         // A TV can't open playlists made on the phone: YouTube's own link.
         if player.isExternalPlaybackActive, info.hlsURL != nil { source = .plainHLS }
         if source == .files {
             // The files go up to 1080p (H.264); sharper, as asked, is YouTube's HLS.
             if q.rawValue <= 1080 || info.hlsURL == nil,
-               let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: picked ? nil : min(limit, 1080), single: picked) {
+               let asset = FilesPlayback.shared.asset(for: info, maxShortSide: start, dropAbove: picked ? nil : min(limit, 1080), dropBelow: lowest, single: picked) {
                 if !picked, sizes.count > 1 {
                     ladder = sizes
                     ceiling = sizes.lastIndex { $0.side <= start } ?? 0
                     ceilingChanged = Date()
+                    settled = Date().addingTimeInterval(30)
                 }
                 let speed = NetworkSpeed.text(NetworkSpeed.shared.estimate(metered: model.metered))
                 log("\(info.videoId): plays from the files, \(picked ? "only" : "starting at") \(start)p (\(model.metered ? "mobile data" : "Wi-Fi") lately: \(speed))")
@@ -1169,12 +1176,12 @@ final class PlayerModel {
 
     /**
      * The player began a new stretch in its access log, as it does when it
-     * changes size. When it went down by itself, the most Auto may go up to
-     * comes down with it: going back up waits for stepUp, so it doesn't go
-     * up and down every few seconds.
+     * changes size. When it went down by itself, once past its first half
+     * minute, the most Auto may go up to comes down with it: going back up
+     * waits for stepUp, so it doesn't go up and down every few seconds.
      */
     private func switched(_ item: AVPlayerItem) {
-        guard player.currentItem === item, ladder.indices.contains(ceiling),
+        guard player.currentItem === item, Date() >= settled, ladder.indices.contains(ceiling),
               let indicated = item.accessLog()?.events.last?.indicatedBitrate, indicated > 0,
               let index = ladder.lastIndex(where: { Double($0.peak) <= indicated + 1000 }), index < ceiling else { return }
         ceiling = index

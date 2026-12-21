@@ -187,4 +187,25 @@ final class DashHLSTests: XCTestCase {
         // The sizes a capped playlist offers.
         XCTAssertEqual(DashHLS.sizes(choice, dropAbove: 720).map(\.side), [360, 480, 720])
     }
+
+    func testFloor() throws {
+        var formats = withAverages
+        formats.insert(format(160, "video/mp4", "avc1.4d400c", w: 256, h: 144, fps: 30, bitrate: 110_000, average: 80_000), at: 0)
+        formats.insert(format(133, "video/mp4", "avc1.4d4015", w: 426, h: 240, fps: 30, bitrate: 250_000, average: 160_000), at: 1)
+        let choice = try XCTUnwrap(DashHLS.choice(StreamInfo(videoId: "x", formats: formats)))
+        let sizes = DashHLS.sizes(choice)
+        XCTAssertEqual(sizes.map(\.side), [144, 240, 360, 480, 720, 1080])
+        // Starting sharp: nothing under 360p.
+        XCTAssertEqual(DashHLS.floorSide(sizes, start: 1080), 360)
+        XCTAssertEqual(DashHLS.floorSide(sizes, start: 720), 360)
+        // Starting small: two sizes below the start stay.
+        XCTAssertEqual(DashHLS.floorSide(sizes, start: 480), 240)
+        XCTAssertNil(DashHLS.floorSide(sizes, start: 360))
+        XCTAssertNil(DashHLS.floorSide(sizes, start: 144))
+        let master = DashHLS.masterPlaylist(choice, maxShortSide: 1080, dropBelow: 360) { "\($0.itag)" }
+        XCTAssertEqual(HLSMaster.variants(master).map(\.uri), ["137", "134", "135", "136"])
+        XCTAssertEqual(DashHLS.sizes(choice, dropBelow: 360).map(\.side), [360, 480, 720, 1080])
+        // Above everything: the sizes stay.
+        XCTAssertEqual(DashHLS.sizes(choice, dropBelow: 4000).count, 6)
+    }
 }
