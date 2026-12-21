@@ -1164,8 +1164,12 @@ final class PlayerModel {
         String(format: "%.1f s", value)
     }
 
-    /** How much to keep loaded ahead once it plays: a lot on Wi-Fi, less on mobile data. */
-    private var aheadTarget: TimeInterval { model.metered ? 40 : 90 }
+    /**
+     * How much to keep loaded ahead once it plays: a minute on Wi-Fi, less
+     * on mobile data. Not more, so a sharper size (full screen) isn't
+     * long behind what's already loaded.
+     */
+    private var aheadTarget: TimeInterval { model.metered ? 40 : 60 }
 
     /** The player stopped to load: noted, so Auto doesn't step up again soon. */
     private func stalled(_ item: AVPlayerItem) {
@@ -1176,14 +1180,19 @@ final class PlayerModel {
 
     /**
      * The player began a new stretch in its access log, as it does when it
-     * changes size. When it went down by itself, once past its first half
-     * minute, the most Auto may go up to comes down with it: going back up
-     * waits for stepUp, so it doesn't go up and down every few seconds.
+     * changes size. When it went down by itself for want of speed, once past
+     * its first half minute, the most Auto may go up to comes down with it:
+     * going back up waits for stepUp, so it doesn't go up and down every few
+     * seconds.
      */
     private func switched(_ item: AVPlayerItem) {
         guard player.currentItem === item, Date() >= settled, ladder.indices.contains(ceiling),
               let indicated = item.accessLog()?.events.last?.indicatedBitrate, indicated > 0,
               let index = ladder.lastIndex(where: { Double($0.peak) <= indicated + 1000 }), index < ceiling else { return }
+        // Only a move down for the network's sake: little loaded, or it just
+        // stopped. The player also picks a smaller size for a small picture
+        // (the page, not full screen), which mustn't hold it down later.
+        guard loadedAhead(item) < 15 || Date().timeIntervalSince(lastStall) < 10 else { return }
         ceiling = index
         ceilingChanged = Date()
         item.preferredPeakBitRate = Double(ladder[index].peak) + 1000
