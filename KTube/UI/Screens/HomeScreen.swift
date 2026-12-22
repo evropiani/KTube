@@ -253,8 +253,13 @@ final class HomeModel {
         } else if chip?.token == nil, configuredFor == true, title == chips.first?.title {
             usePaged { try await AppModel.shared.api.home().page }
         } else {
-            let query = title == "Popular" ? "trending" : title
-            let filter = SearchFilter(sort: title == "Popular" ? .viewCount : .relevance, kind: .video, uploadDate: title == "Popular" ? .week : .month)
+            var query = title == "Popular" ? "trending" : title
+            var filter = SearchFilter(sort: title == "Popular" ? .viewCount : .relevance, kind: .video, uploadDate: title == "Popular" ? .week : .month)
+            // CI's screenshots: freely licensed videos only (see ScreenshotContent).
+            if let screenshotQuery = ScreenshotContent.homeQuery {
+                query = screenshotQuery
+                filter = SearchFilter(kind: .video)
+            }
             feed.reset { [weak self] in
                 // Two pages, so a refresh has more to choose from.
                 var page = try await AppModel.shared.api.search(query, filter: filter)

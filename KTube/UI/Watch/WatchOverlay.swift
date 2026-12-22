@@ -97,7 +97,13 @@ struct WatchOverlay: View {
                 }
             }
 
-            PlayerLayerView(model: player)
+            ZStack {
+                PlayerLayerView(model: player)
+                // CI's screenshots: YouTube turns the build machines away, so show the poster.
+                if ScreenshotContent.isActive, player.error != nil, let video = player.video {
+                    RemoteImage(url: video.thumbnailURL, pixelSize: 1280)
+                }
+            }
                 .frame(width: videoRect.width, height: videoRect.height)
                 .clipShape(RoundedRectangle(cornerRadius: 10 * t, style: .continuous))
                 .scaleEffect(pull)

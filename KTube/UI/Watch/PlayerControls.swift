@@ -13,7 +13,7 @@ struct PlayerControls: View {
             Color.black.opacity(player.controlsVisible || player.ended || player.error != nil ? 0.42 : 0)
                 .allowsHitTesting(false)
 
-            if let error = player.error {
+            if let error = player.error, !ScreenshotContent.isActive {
                 ErrorPanel(message: error)
             } else if player.ended, let next = player.nextVideo, let countdown = player.upNextCountdown {
                 UpNextPanel(video: next, countdown: countdown)

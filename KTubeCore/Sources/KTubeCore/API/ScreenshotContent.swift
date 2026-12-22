@@ -19,6 +19,23 @@ public enum ScreenshotContent {
         #endif
     }()
 
+    /**
+     * Words a title must have (KTUBE_TITLES, separated by "|"), so a channel's
+     * other uploads (which may not share its films' licence) stay out.
+     */
+    public static let titleWords: [String]? = {
+        #if DEBUG
+        guard let raw = ProcessInfo.processInfo.environment["KTUBE_TITLES"], !raw.isEmpty else { return nil }
+        let words = raw.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        return words.isEmpty ? nil : words
+        #else
+        return nil
+        #endif
+    }()
+
+    /** While the list is set, a video that can't play shows its poster instead of the error. */
+    public static var isActive: Bool { channels != nil }
+
     /** What Home searches for while the list is set. */
     public static var homeQuery: String? {
         guard channels != nil else { return nil }
@@ -31,11 +48,17 @@ public enum ScreenshotContent {
         return channels.contains(name)
     }
 
+    static func allows(title: String) -> Bool {
+        guard let titleWords else { return true }
+        let title = title.lowercased()
+        return titleWords.contains { title.contains($0) }
+    }
+
     static func allows(_ item: FeedItem) -> Bool {
         switch item {
-        case .video(let video), .short(let video): return allows(channel: video.channelName)
+        case .video(let video), .short(let video): return allows(channel: video.channelName) && allows(title: video.title)
         case .channel(let channel): return allows(channel: channel.title)
-        case .playlist(let playlist): return allows(channel: playlist.channelName)
+        case .playlist(let playlist): return allows(channel: playlist.channelName) && allows(title: playlist.title)
         }
     }
 
@@ -52,6 +75,10 @@ public enum ScreenshotContent {
         details.related = details.related.filter(allows)
         details.commentsToken = nil
         details.commentsCountText = nil
+        // A premiere's chat replay is other people's messages.
+        details.liveChatToken = nil
+        details.liveChatIsReplay = false
+        details.liveChatNotice = nil
         return details
     }
 }

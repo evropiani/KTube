@@ -119,6 +119,7 @@ jobs:
             if [ -n "$STORE" ]; then
               export SIMCTL_CHILD_KTUBE_ONLY="Blender Studio|Blender"
               export SIMCTL_CHILD_KTUBE_HOME="Blender open movie"
+              export SIMCTL_CHILD_KTUBE_TITLES="open movie"
               export SIMCTL_CHILD_KTUBE_SEARCH="Blender open movie"
               export SIMCTL_CHILD_KTUBE_VIDEO_QUERY="Sprite Fright Blender open movie"
             fi
