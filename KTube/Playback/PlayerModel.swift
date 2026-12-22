@@ -143,6 +143,13 @@ final class PlayerModel {
     @ObservationIgnored private var rolling = false
     /** The video just opened hasn't played a frame yet. */
     @ObservationIgnored private var firstRoll = true
+    /** The last of the playlist's videos that played: it goes on after this one when another is played in between. */
+    @ObservationIgnored private var queuePlace: String?
+    /** Paused with a button, rather than by iOS. */
+    @ObservationIgnored private var pausedByHand = false
+    @ObservationIgnored private var stoppedAt = Date.distantPast
+    /** It was playing when a call or another app took over. */
+    @ObservationIgnored private var interrupted = false
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
     @ObservationIgnored private var shownCards: Set<String> = []
     @ObservationIgnored private var teaserTask: Task<Void, Never>?
@@ -168,10 +175,14 @@ final class PlayerModel {
         let samePlaylist = playlistId != nil && playlistId == queue?.id
         if !samePlaylist {
             queue = nil
+            queuePlace = nil
             self.shuffle = shuffle
         } else if shuffle {
             self.shuffle = true
         }
+        if let queue, queue.videos.contains(where: { $0.id == item.id }) { queuePlace = item.id }
+        // A quality picked by hand is for the video it was picked for.
+        if item.id != video?.id { quality = .auto }
         recordHistory(force: true)
         cancelCountdown()
         loadTask?.cancel()
@@ -411,13 +422,15 @@ final class PlayerModel {
                 video = current
             }
             if let list = result.playlist {
-                if queue?.id == list.id, let existing = queue, existing.videos.count > list.videos.count {
+                let known = list.videos.contains { $0.id == id }
+                if queue?.id == list.id, let existing = queue, existing.videos.count > list.videos.count || !known {
                     var merged = existing
-                    merged.currentIndex = existing.videos.firstIndex { $0.id == id }
+                    merged.currentIndex = existing.videos.firstIndex { $0.id == id } ?? existing.currentIndex
                     queue = merged
                 } else {
                     queue = list
                 }
+                if known { queuePlace = id }
             }
             updateNowPlaying()
         } catch {}
@@ -458,6 +471,8 @@ final class PlayerModel {
     }
 
     func pause() {
+        pausedByHand = true
+        interrupted = false
         player.pause()
         recordHistory(force: true)
     }
@@ -644,9 +659,14 @@ final class PlayerModel {
 
     // ------------------------------------------------------------- queue --
 
+    /** Where in the playlist we are: at the video playing, or, with one from the queue in between, at the one before it. */
+    private var placeInQueue: Int? {
+        queue?.videos.firstIndex { $0.id == video?.id } ?? queue?.videos.firstIndex { $0.id == queuePlace }
+    }
+
     var nextVideo: VideoItem? {
         if let queued = userQueue.first { return queued }
-        if let queue, let index = queue.videos.firstIndex(where: { $0.id == video?.id }) {
+        if let queue, let index = placeInQueue {
             if shuffle {
                 let remaining = queue.videos.filter { !played.contains($0.id) }
                 return remaining.randomElement()
@@ -657,8 +677,10 @@ final class PlayerModel {
     }
 
     var previousVideo: VideoItem? {
-        if let queue, let index = queue.videos.firstIndex(where: { $0.id == video?.id }), index > 0 {
-            return queue.videos[index - 1]
+        if let queue, let index = placeInQueue {
+            // One from the queue in between: back to the playlist's.
+            if queue.videos[index].id != video?.id { return queue.videos[index] }
+            if index > 0 { return queue.videos[index - 1] }
         }
         return played.dropLast().last.flatMap { id in model.library.history.first { $0.video.id == id }?.video }
     }
@@ -814,6 +836,8 @@ final class PlayerModel {
             minimize()
             model.openChannel(id)
         case .link(let url):
+            // A web page, never another app's own kind of link.
+            guard ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return }
             UIApplication.shared.open(url)
         }
     }
@@ -962,6 +986,8 @@ final class PlayerModel {
         stream = nil
         details = nil
         queue = nil
+        queuePlace = nil
+        interrupted = false
         error = nil
         loopRange = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -1067,7 +1093,9 @@ final class PlayerModel {
                 let playing = status == .playing
                 let wasRolling = self.rolling
                 self.rolling = playing
+                if self.isPlaying, status == .paused { self.stoppedAt = Date() }
                 self.isPlaying = status != .paused
+                if self.isPlaying, self.player.timeControlStatus != .paused { self.pausedByHand = false }
                 self.buffering = status == .waitingToPlayAtSpecifiedRate && waiting != .noItemToPlay
                 // The picture has started moving (a new video once it has loaded, or after a
                 // pause): the controls fade by themselves. Waiting to load counts as playing
@@ -1525,11 +1553,23 @@ final class PlayerModel {
         }
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  AVAudioSession.InterruptionType(rawValue: raw) == .ended,
-                  let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
-                  AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) else { return }
-            MainActor.assumeIsolated { self?.resume() }
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated { self?.interruption(type, goOn: options.contains(.shouldResume)) }
         }
+    }
+
+    /** A call or another app's sound: what was playing goes on after it, what was paused stays paused. */
+    private func interruption(_ type: AVAudioSession.InterruptionType, goOn: Bool) {
+        if type == .began {
+            // iOS may have stopped the player already, just before saying so.
+            interrupted = video != nil && !ended && !pausedByHand && (isPlaying || Date().timeIntervalSince(stoppedAt) < 2)
+            return
+        }
+        guard interrupted else { return }
+        interrupted = false
+        guard goOn, UIApplication.shared.applicationState != .background || pipActive || model.settings.settings.backgroundPlay else { return }
+        resume()
     }
 
     private func enteredBackground() {

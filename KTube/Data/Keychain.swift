@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /**
- * The YouTube session lives in the iOS Keychain, sealed by the system, never in a
+ * The YouTube session and the linked TVs live in the iOS Keychain, sealed by the system, never in a
  * preferences file.
  *
  * A sideloaded app can lose the Keychain: re-signed with another Apple ID it

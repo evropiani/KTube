@@ -53,13 +53,18 @@ final class AccountStore {
             await observe()
             await model.api.bootstrap(force: true)
             await refreshInfo()
+            await Self.forgetGoogle()
             refreshCookiesIfDue()
         }
     }
 
     private func observe() async {
         await model.api.observeSession { session in
-            Task { @MainActor in AccountStore.persist(session) }
+            Task { @MainActor in
+                // Not one that comes in after signing out.
+                guard AppModel.shared.account.isSignedIn else { return }
+                AccountStore.persist(session)
+            }
         }
     }
 
@@ -84,6 +89,26 @@ final class AccountStore {
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.refreshedKey)
         await refreshInfo()
         model.messages.success(info.map { "Signed in as \($0.name)" } ?? "Signed in to YouTube")
+        // Once the sign-in page has closed.
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            await Self.forgetGoogle()
+        }
+    }
+
+    /**
+     * Signing in at Google leaves the whole Google account signed in in
+     * KTube's web view. KTube only ever needs youtube.com's part of it, so
+     * everything else is forgotten.
+     */
+    private static func forgetGoogle() async {
+        let store = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        let others = await store.dataRecords(ofTypes: types).filter { !$0.displayName.contains("youtube.com") }
+        if !others.isEmpty { await store.removeData(ofTypes: types, for: others) }
+        for cookie in await store.httpCookieStore.allCookies() where !cookie.domain.hasSuffix("youtube.com") {
+            await store.httpCookieStore.deleteCookie(cookie)
+        }
     }
 
     func refreshInfo() async {
@@ -114,9 +139,16 @@ final class AccountStore {
         unseenNotifications = 0
     }
 
+    /** How often another channel was switched to: what's on screen for the one before reloads. */
+    private(set) var switches = 0
+
     /** Acts as another of the account's channels (nil: its own), and reloads what depends on it. */
     func switchChannel(pageId: String?) async {
         await model.api.switchAccount(pageId: pageId)
+        subscribedIds = []
+        subscribedChannels = []
+        subscriptionsLoaded = false
+        switches += 1
         await refreshInfo()
         await refreshNotifications()
     }
@@ -139,17 +171,18 @@ final class AccountStore {
     func signOut(quietly: Bool = false) async {
         Keychain.delete(Self.keychainKey)
         UserDefaults.standard.removeObject(forKey: Self.infoKey)
+        UserDefaults.standard.removeObject(forKey: Self.refreshedKey)
+        refresher?.stop()
         isSignedIn = false
         info = nil
+        unseenNotifications = 0
         subscribedIds = []
         subscribedChannels = []
         subscriptionsLoaded = false
         await model.api.setSession(WebSession(gl: model.settings.settings.region))
         // Forget Google's cookies in the web view too.
         let store = WKWebsiteDataStore.default()
-        let records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
-        let google = records.filter { $0.displayName.contains("google") || $0.displayName.contains("youtube") }
-        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: google)
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         if !quietly { model.messages.show("Signed out") }
     }
 
@@ -166,8 +199,11 @@ final class AccountStore {
             self.refresher = refresher
             let cookies = await refresher.refresh(with: session)
             self.refresher = nil
+            await Self.forgetGoogle()
             guard let cookies else { return }
             var updated = await model.api.session
+            // Signed out, or in as someone else, while the page was loading.
+            guard isSignedIn, updated.isSignedIn, updated.sameAccount(as: session) else { return }
             var changed = false
             for cookie in cookies where cookie.domain.hasSuffix("youtube.com") {
                 if updated.cookies[cookie.name] != cookie.value, updated.cookies[cookie.name] != nil || cookie.name.contains("PSID") || cookie.name.contains("SID") {
@@ -176,9 +212,8 @@ final class AccountStore {
                 }
             }
             if changed, updated.isSignedIn {
-                await model.api.setSession(updated)
-                await observe()
-                Self.persist(updated)
+                await model.api.updateCookies(updated.cookies)
+                Self.persist(await model.api.session)
             }
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.refreshedKey)
         }
@@ -198,7 +233,7 @@ final class CookieRefresher: NSObject, WKNavigationDelegate {
         let store = config.websiteDataStore.httpCookieStore
         // Hand the web view the newest cookies KTube has, so both agree.
         for (name, value) in session.cookies {
-            var props: [HTTPCookiePropertyKey: Any] = [
+            let props: [HTTPCookiePropertyKey: Any] = [
                 .name: name, .value: value, .domain: ".youtube.com", .path: "/",
                 .expires: Date().addingTimeInterval(400 * 86400), .secure: "TRUE",
             ]
@@ -219,6 +254,12 @@ final class CookieRefresher: NSObject, WKNavigationDelegate {
         webView?.stopLoading()
         webView = nil
         return result
+    }
+
+    /** Signed out meanwhile: nothing to bring back. */
+    func stop() {
+        webView?.stopLoading()
+        finish(nil)
     }
 
     private func finish(_ cookies: [HTTPCookie]?) {

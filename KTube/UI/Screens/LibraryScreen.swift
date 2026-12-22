@@ -5,6 +5,8 @@ import UIKit
 struct LibraryScreen: View {
     @Environment(\.theme) private var theme
     @State private var accountPlaylists: [PlaylistItem] = []
+    /** Which of the account's channels they're from (see AccountStore.switches). */
+    @State private var playlistsOf: Int?
 
     var body: some View {
         let c = theme.colors
@@ -66,8 +68,18 @@ struct LibraryScreen: View {
         }
         .background(c.background)
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: account.isSignedIn) {
-            accountPlaylists = account.isSignedIn ? ((try? await model.api.libraryPlaylists()) ?? []) : []
+        .task(id: account.isSignedIn ? account.switches : -1) {
+            guard account.isSignedIn else {
+                accountPlaylists = []
+                playlistsOf = nil
+                return
+            }
+            // Another channel's playlists don't stay on screen while its own load.
+            if playlistsOf != account.switches { accountPlaylists = [] }
+            if let playlists = try? await model.api.libraryPlaylists() {
+                accountPlaylists = playlists
+                playlistsOf = account.switches
+            }
         }
     }
 
@@ -293,12 +305,15 @@ struct AccountPlaylistsScreen: View {
     @Environment(\.theme) private var theme
     @State private var playlists: [PlaylistItem] = []
     @State private var loading = true
+    @State private var error: String?
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 12) {
                 if loading {
                     ProgressView().padding(40)
+                } else if let error {
+                    ErrorState(message: error) { Task { await load() } }.padding(.top, 60)
                 } else if playlists.isEmpty {
                     EmptyState(icon: "list.bullet.rectangle", title: "No playlists").padding(.top, 60)
                 }
@@ -308,10 +323,19 @@ struct AccountPlaylistsScreen: View {
         }
         .background(theme.colors.background)
         .navigationTitle("Playlists")
-        .task {
-            playlists = (try? await AppModel.shared.api.libraryPlaylists()) ?? []
-            loading = false
+        // Again each time it's come back to: a playlist may have been renamed or deleted on its own page.
+        .task { await load() }
+    }
+
+    private func load() async {
+        if playlists.isEmpty { loading = true }
+        error = nil
+        do {
+            playlists = try await AppModel.shared.api.libraryPlaylists()
+        } catch {
+            if playlists.isEmpty, !Task.isCancelled { self.error = error.localizedDescription }
         }
+        loading = false
     }
 }
 

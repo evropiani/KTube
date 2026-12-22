@@ -93,7 +93,7 @@ struct Announcement: Equatable, Identifiable {
                 id: id,
                 title: title,
                 body: text("body") ?? "",
-                link: text("link").flatMap(URL.init(string:)).flatMap { $0.scheme == nil ? nil : $0 },
+                link: text("link").flatMap(URL.init(string:)).flatMap { ["https", "http"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil },
                 button: text("button"),
                 apps: names("apps"),
                 platforms: names("platforms"),

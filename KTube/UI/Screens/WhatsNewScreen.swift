@@ -16,6 +16,28 @@ struct WhatsNewItem: Identifiable {
 @MainActor
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.9.1": [
+            WhatsNewItem(
+                icon: "arrow.down.circle",
+                title: "Downloads carry on without you",
+                text: "Leave KTube or lock the phone, and iOS fetches the rest. After a lost connection or a restart, a download goes on where it was. If you swipe KTube away in the app switcher, it goes on the next time you open it."
+            ),
+            WhatsNewItem(
+                icon: "list.bullet.rectangle",
+                title: "Your own playlists have their menu",
+                text: "Open one of your YouTube playlists to remove videos from it, rename it, choose who can see it, or delete it."
+            ),
+            WhatsNewItem(
+                icon: "hand.raised",
+                title: "Erase Everything means everything",
+                text: "Subscribed channels, groups, saved playlists, linked TVs and the playback log go too. After signing in, KTube keeps only YouTube's part of your Google sign-in."
+            ),
+            WhatsNewItem(
+                icon: "wrench.and.screwdriver",
+                title: "Many fixes",
+                text: "A playlist goes on after Play Next, a paused video stays paused after a call, lists can be loaded again after a bad connection, clips play when you tap them, and more."
+            ),
+        ],
         "1.9.0": [
             WhatsNewItem(
                 icon: "folder",

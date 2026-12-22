@@ -69,10 +69,13 @@ public enum JSON: Equatable, Sendable {
     public var isNull: Bool { if case .null = self { return true }; return false }
     public var exists: Bool { !isNull }
 
+    /** Whether [n] can be a whole number at all: turning a bigger one into an Int stops the app. */
+    private static func fits(_ n: Double) -> Bool { n.isFinite && abs(n) < 9e18 }
+
     public var string: String? {
         switch self {
         case .string(let s): return s
-        case .number(let n): return n == n.rounded() ? String(Int64(n)) : String(n)
+        case .number(let n): return n == n.rounded() && Self.fits(n) ? String(Int64(n)) : String(n)
         case .bool(let b): return b ? "true" : "false"
         default: return nil
         }
@@ -80,7 +83,7 @@ public enum JSON: Equatable, Sendable {
 
     public var int: Int? {
         switch self {
-        case .number(let n): return n.isFinite ? Int(n) : nil
+        case .number(let n): return Self.fits(n) ? Int(n) : nil
         case .string(let s): return Int(s)
         case .bool(let b): return b ? 1 : 0
         default: return nil
@@ -89,7 +92,7 @@ public enum JSON: Equatable, Sendable {
 
     public var int64: Int64? {
         switch self {
-        case .number(let n): return n.isFinite ? Int64(n) : nil
+        case .number(let n): return Self.fits(n) ? Int64(n) : nil
         case .string(let s): return Int64(s)
         default: return nil
         }

@@ -5,7 +5,7 @@ import UIKit
 /** Feeds made on the phone, for people who don't sign in. */
 @MainActor
 enum LocalFeeds {
-    /** The channels a feed of all the phone's subscriptions asks at most. */
+    /** The channels a feed of all the phone's subscriptions asks at most, and a group's feed asks in full. */
     static let most = 80
     /** Requests under way at once. */
     private nonisolated static let atOnce = 8
@@ -48,6 +48,8 @@ enum LocalFeeds {
                 asked.append(channel)
             }
         }
+        // Lengths are left out when that would open a page each for more channels than this: YouTube would take it for a bot.
+        let detailed = detailed && asked.count <= most
         let api = await asker()
         // Once, before the requests that would each do it.
         if detailed, !asked.isEmpty { await api.bootstrap() }
@@ -168,6 +170,12 @@ final class HomeSeen {
         guard seen[key] == nil else { return }
         seen[key] = Date()
         scheduleSave()
+    }
+
+    func clear() {
+        saveTask?.cancel()
+        seen = [:]
+        UserDefaults.standard.removeObject(forKey: Self.key)
     }
 
     /** A video counts once, whether it came as a card or a Short. */
@@ -380,6 +388,10 @@ struct HomeScreen: View {
         .background(theme.colors.background)
         .toolbar(.hidden, for: .navigationBar)
         .task(id: signedIn) { await home.configure(signedIn: signedIn) }
+        // Another of the account's channels has a Home of its own.
+        .onChange(of: model.account.switches) { _, _ in
+            Task { await home.refresh() }
+        }
         // Home tapped again while on it: back to the top, with a fresh feed.
         .onChange(of: model.ui.tabTaps[.home]) { _, _ in
             Haptics.tap()

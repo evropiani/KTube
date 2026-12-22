@@ -41,14 +41,17 @@ final class YouTubeHistory {
         report = nil
         let api = model.api
         Task { [weak self] in
-            let result = try? await api.startWatchHistory(videoId: videoId, position: position)
-            guard let self, self.starting == videoId else { return }
-            self.starting = nil
-            if let result {
+            do {
+                let result = try await api.startWatchHistory(videoId: videoId, position: position)
+                guard let self, self.starting == videoId else { return }
+                self.starting = nil
                 self.report = result
                 self.lastSent = position
-            } else {
-                self.refused.insert(videoId)
+            } catch {
+                guard let self, self.starting == videoId else { return }
+                self.starting = nil
+                // No connection just now isn't a no: it's asked again with the next few seconds played.
+                if !(error is URLError) { self.refused.insert(videoId) }
             }
         }
     }

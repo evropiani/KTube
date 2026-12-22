@@ -35,11 +35,11 @@ struct HashtagScreen: View {
             let tag = tag
             let model = FeedModel(first: {
                 let page = try await AppModel.shared.api.hashtag(tag)
+                subtitle = page.subtitle
                 return page.feed
             })
             feed = model
             await model.load()
-            subtitle = try? await AppModel.shared.api.hashtag(tag).subtitle
         }
     }
 }
@@ -69,9 +69,8 @@ struct ChannelPostsView: View {
             ForEach(posts) { post in
                 PostCard(post: post)
             }
-            if continuation != nil {
-                ProgressView().frame(maxWidth: .infinity).padding(20)
-                    .task(id: posts.count) { await more() }
+            if let continuation {
+                MoreRow(token: continuation) { await more() }
             }
         }
         .padding(.horizontal, 12)
@@ -93,15 +92,13 @@ struct ChannelPostsView: View {
         loading = false
     }
 
-    private func more() async {
-        guard let token = continuation else { return }
-        guard let page = try? await AppModel.shared.api.postsContinuation(token) else {
-            continuation = nil
-            return
-        }
+    private func more() async -> Bool {
+        guard let token = continuation else { return true }
+        guard let page = try? await AppModel.shared.api.postsContinuation(token) else { return false }
         let seen = Set(posts.map(\.id))
         posts += page.posts.filter { !seen.contains($0.id) }
         continuation = page.continuation == token ? nil : page.continuation
+        return true
     }
 }
 

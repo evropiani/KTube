@@ -21,11 +21,13 @@ public struct LinkedScreen: Codable, Sendable, Equatable, Identifiable {
 
 public enum TVLinkError: Error, LocalizedError, Equatable {
     case badCode
+    case unlinked
     case unreachable(String)
 
     public var errorDescription: String? {
         switch self {
         case .badCode: return "That code didn't work. On the TV, open YouTube's settings, pick Link with TV code, and type the code it shows."
+        case .unlinked: return "The link with this TV has run out. Link it again with a new code: on the TV, YouTube's settings, Link with TV code."
         case .unreachable(let why): return "The TV didn't answer (\(why)). Make sure YouTube is open on it."
         }
     }
@@ -140,8 +142,13 @@ public actor TVLink {
             // The session may have expired: once more with a new one.
             sid = nil
             boundScreen = nil
-            try await bind(screen)
-            try await sendCommand(command, args, screen)
+            do {
+                try await bind(screen)
+                try await sendCommand(command, args, screen)
+            } catch TVLinkError.badCode {
+                // No code was typed here: it's the link that YouTube no longer knows.
+                throw TVLinkError.unlinked
+            }
         }
     }
 

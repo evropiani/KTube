@@ -145,7 +145,7 @@ final class PieceLoader: @unchecked Sendable {
         serial += 1
         let mine = serial
         let range: ClosedRange<Int64> = n < 0 ? source.initRange
-            : source.segments[n].offset...(source.segments[n].offset + source.segments[n].size - 1)
+            : source.segments[n].offset...(source.segments[n].offset + max(1, source.segments[n].size) - 1)
         let what = "\(source.name) \(n < 0 ? "header" : "#\(n)")"
         let task = Task<Data, Error> { [weak self] in
             guard let self else { throw CancellationError() }

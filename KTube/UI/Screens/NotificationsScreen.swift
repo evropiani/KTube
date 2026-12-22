@@ -43,9 +43,8 @@ struct NotificationsScreen: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if continuation != nil {
-                    ProgressView().frame(maxWidth: .infinity).padding(20)
-                        .task(id: items.count) { await more() }
+                if let continuation {
+                    MoreRow(token: continuation) { await more() }
                 }
             }
             .padding(.bottom, 30)
@@ -72,15 +71,13 @@ struct NotificationsScreen: View {
         loading = false
     }
 
-    private func more() async {
-        guard let token = continuation else { return }
-        guard let page = try? await AppModel.shared.api.notificationsContinuation(token) else {
-            continuation = nil
-            return
-        }
+    private func more() async -> Bool {
+        guard let token = continuation else { return true }
+        guard let page = try? await AppModel.shared.api.notificationsContinuation(token) else { return false }
         let seen = Set(items.map(\.id))
         items += page.items.filter { !seen.contains($0.id) }
         continuation = page.continuation == token ? nil : page.continuation
+        return true
     }
 
     private func open(_ item: NotificationItem) {

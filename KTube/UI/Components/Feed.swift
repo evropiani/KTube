@@ -75,19 +75,22 @@ final class FeedModel {
         loaded = true
     }
 
-    func loadMore() async {
-        guard let token = continuation, !loadingMore, !loading else { return }
+    /** The next page; false when it didn't come, and can be asked for again. */
+    func loadMore() async -> Bool {
+        // A refresh under way brings a new list, or this one back.
+        while loading, !Task.isCancelled { try? await Task.sleep(nanoseconds: 200_000_000) }
+        guard let token = continuation, !loadingMore else { return true }
         let mine = generation
         loadingMore = true
         defer { loadingMore = false }
         do {
             let page = try await more(token)
-            guard mine == generation else { return }
+            guard mine == generation else { return true }
             items = Self.unique(items + page.items)
             continuation = page.continuation == token ? nil : page.continuation
+            return true
         } catch {
-            guard mine == generation else { return }
-            continuation = nil
+            return mine != generation
         }
     }
 
@@ -176,11 +179,8 @@ struct FeedList<Header: View>: View {
                         .padding(.top, 60)
                 } else {
                     FeedItems(items: shown, compact: compact, onShow: feed.onShow)
-                    if feed.continuation != nil {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(24)
-                            .task(id: feed.items.count) { await feed.loadMore() }
+                    if let token = feed.continuation {
+                        MoreRow(token: token) { await feed.loadMore() }
                     }
                 }
             }
@@ -213,6 +213,41 @@ extension FeedList where Header == EmptyView {
         self.emptyIcon = emptyIcon
         self.compact = compact
         self.header = EmptyView()
+    }
+}
+
+/**
+ * The end of a list that goes on: the next page loads as this comes into
+ * view. If it doesn't come, a button asks for it again, instead of the list
+ * looking as if it ended there.
+ */
+struct MoreRow: View {
+    @Environment(\.theme) private var theme
+    /** What asks for the next page; another one is another page. */
+    let token: String
+    /** Loads it; false when that failed. */
+    let load: () async -> Bool
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if failed {
+                Button { failed = false } label: {
+                    Label("Couldn't load more. Try again", systemImage: "arrow.clockwise")
+                        .font(KFont.labelLarge)
+                        .foregroundStyle(theme.colors.accent)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    // Scrolled away in the middle isn't a failure: it's asked for again when it's back.
+                    .task(id: token) { if await !load(), !Task.isCancelled { failed = true } }
+            }
+        }
+        .padding(20)
     }
 }
 

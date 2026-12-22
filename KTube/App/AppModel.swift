@@ -34,7 +34,6 @@ enum Route: Hashable {
     case playlist(String)
     case history
     case watchLater
-    case accountPlaylist(String, String)
     case accountPlaylists
     case accountHistory
     case localSubscriptions

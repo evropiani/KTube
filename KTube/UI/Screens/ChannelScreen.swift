@@ -154,7 +154,7 @@ struct PlaylistScreen: View {
     @Environment(\.theme) private var theme
     let playlistId: String
     /** One of the account's own playlists: it can be renamed, emptied and deleted. */
-    var owned = false
+    @State private var owned = false
     @State private var editing = false
     @State private var renaming = false
     @State private var newName = ""
@@ -184,11 +184,8 @@ struct PlaylistScreen: View {
                         }
                         .padding(.horizontal, 12)
                     }
-                    if continuation != nil {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(20)
-                            .task(id: videos.count) { await more() }
+                    if let continuation {
+                        MoreRow(token: continuation) { await more() }
                     }
                 } else if let error {
                     ErrorState(message: error) { Task { await load() } }
@@ -310,18 +307,18 @@ struct PlaylistScreen: View {
             continuation = result.feed.continuation
         } catch {
             self.error = error.localizedDescription
-        }
-    }
-
-    private func more() async {
-        guard let token = continuation else { return }
-        guard let next = try? await AppModel.shared.api.browseContinuation(token) else {
-            continuation = nil
             return
         }
+        owned = await AppModel.shared.api.ownsPlaylist(playlistId, videoId: videos.first?.id)
+    }
+
+    private func more() async -> Bool {
+        guard let token = continuation else { return true }
+        guard let next = try? await AppModel.shared.api.browseContinuation(token) else { return false }
         let seen = Set(videos.map(\.id))
         videos += next.videos.filter { !seen.contains($0.id) }
         continuation = next.continuation == token ? nil : next.continuation
+        return true
     }
 }
 

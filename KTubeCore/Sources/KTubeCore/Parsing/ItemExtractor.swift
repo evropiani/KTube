@@ -294,23 +294,23 @@ public enum ItemExtractor {
         var views: String?
         var published: String?
         var countText: String?
+        var linkedName = false
         let rows = meta[path: "metadata", "contentMetadataViewModel", "metadataRows"].array
         for row in rows {
             for part in row["metadataParts"].array {
                 guard let text = part["text"].text?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { continue }
-                let label = (part["accessibilityLabel"].string ?? text).lowercased()
-                let lower = text.lowercased()
-                if lower.contains("view") || lower.contains("watching") || label.contains(" view") {
-                    views = label.contains("view") && !lower.contains("view") ? text + " views" : text
-                } else if lower.hasSuffix("ago") || lower.hasPrefix("streamed") || lower.hasPrefix("premiere")
-                            || lower.hasPrefix("scheduled") || lower.hasPrefix("updated") || lower == "today" || lower == "yesterday" {
-                    published = text
-                } else if lower.contains("video") || lower.contains("episode") || lower.contains("lesson") {
-                    countText = text
-                } else if channelName == nil, text != "•" {
-                    channelName = text
-                    if channelId == nil {
-                        channelId = part.find("browseEndpoint")["browseId"].string
+                // A part that opens a channel is its name, whatever words are in it.
+                let link = part.find("browseEndpoint")["browseId"].string.flatMap { $0.hasPrefix("UC") ? $0 : nil }
+                switch link != nil ? .name : MetadataPart(text, label: part["accessibilityLabel"].string) {
+                case .views: views = text.lowercased().contains("view") || text.lowercased().contains("watching") ? text : text + " views"
+                case .date: published = text
+                case .count: countText = text
+                case .other: break
+                case .name:
+                    if channelName == nil || (link != nil && !linkedName) {
+                        channelName = text
+                        linkedName = link != nil
+                        if channelId == nil { channelId = link }
                     }
                 }
             }
@@ -398,6 +398,38 @@ public enum ItemExtractor {
             guard let title = chip["text"].text else { return nil }
             let token = chip[path: "navigationEndpoint", "continuationCommand", "token"].string
             return (title, token)
+        }
+    }
+}
+
+/**
+ * What a small part under a title says. YouTube doesn't mark them, so numbers
+ * and the exact ways it writes dates and counts tell; anything else is a name,
+ * also one with "view" or "video" in it.
+ */
+enum MetadataPart: Equatable {
+    case views, date, count, name, other
+
+    /** [label]: what VoiceOver reads for it, where "1.2M" is "1.2 million views". */
+    init(_ text: String, label: String? = nil) {
+        let lower = text.lowercased().trimmingCharacters(in: .whitespaces)
+        func matches(_ pattern: String, _ value: String) -> Bool {
+            value.range(of: pattern, options: .regularExpression) != nil
+        }
+        if matches(#"^(no|[\d.,]+\s*(k|m|b|thousand|million|billion)?)\s+(views?|watching|waiting)( now)?$"#, lower) {
+            self = .views
+        } else if matches(#"^[\d.,]+\s*[kmb]?$"#, lower), let label, matches(#"\b(views?|watching)\b"#, label.lowercased()) {
+            self = .views
+        } else if matches(#"\b\d+\s+(second|minute|hour|day|week|month|year)s? ago$"#, lower) || ["today", "yesterday", "just now"].contains(lower)
+                    || matches(#"^(updated|streamed|premiered) (\d|today|yesterday|just now|on )"#, lower)
+                    || matches(#"^(premieres|scheduled for) "#, lower) {
+            self = .date
+        } else if matches(#"^(no|[\d.,]+\s*[kmb]?)\s+(videos?|episodes?|lessons?|songs?|shorts?)$"#, lower) {
+            self = .count
+        } else if ["•", "·", "playlist", "podcast", "course", "album", "mix", "view full playlist", "view full podcast", "view full course", "view all episodes"].contains(lower) {
+            self = .other
+        } else {
+            self = .name
         }
     }
 }

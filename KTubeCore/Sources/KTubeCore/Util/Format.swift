@@ -1,13 +1,16 @@
 import Foundation
 
 public enum Format {
+    /** More than any video lasts; longer numbers (in a made-up link, say) aren't times. */
+    private static let longest = 100_000_000
+
     /** "1:02:03" → 3723, "4:04" → 244; nil for anything else. */
     public static func parseDuration(_ text: String) -> Int? {
         let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":")
         guard (1...3).contains(parts.count) else { return nil }
         var total = 0
         for part in parts {
-            guard let n = Int(part), n >= 0 else { return nil }
+            guard let n = Int(part), n >= 0, n <= longest else { return nil }
             total = total * 60 + n
         }
         return total
@@ -15,7 +18,7 @@ public enum Format {
 
     /** 3723 → "1:02:03", 244 → "4:04". */
     public static func clock(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        guard seconds.isFinite, seconds >= 0, seconds < 1e15 else { return "0:00" }
         let total = Int(seconds.rounded(.down))
         let h = total / 3600, m = (total % 3600) / 60, s = total % 60
         if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
@@ -110,7 +113,8 @@ public enum Format {
         }
         if multiplier == 1 { token = token.replacingOccurrences(of: ",", with: "") }
         guard let value = Double(token.replacingOccurrences(of: ",", with: ".")) else { return nil }
-        return Int64(value * multiplier)
+        let count = value * multiplier
+        return count < 9e18 ? Int64(count) : nil
     }
 
     /**
@@ -120,14 +124,14 @@ public enum Format {
     public static func parseTimestamp(_ text: String) -> Int? {
         if let d = parseDuration(text) { return d }
         let lower = text.lowercased()
-        if let n = Int(lower.trimmingCharacters(in: CharacterSet(charactersIn: "s"))) { return n }
+        if let n = Int(lower.trimmingCharacters(in: CharacterSet(charactersIn: "s"))) { return (0...longest).contains(n) ? n : nil }
         var total = 0
         var number = ""
         var matched = false
         for ch in lower {
             if ch.isNumber {
                 number.append(ch)
-            } else if let n = Int(number) {
+            } else if let n = Int(number), n <= longest {
                 switch ch {
                 case "h": total += n * 3600
                 case "m": total += n * 60

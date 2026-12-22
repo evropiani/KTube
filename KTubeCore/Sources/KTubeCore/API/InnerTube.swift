@@ -35,6 +35,8 @@ public actor InnerTube {
     let spareSession: URLSession
     private var sessionObserver: (@Sendable (WebSession) -> Void)?
     private var bootstrapped = false
+    /** Goes up with every new session, so an answer to the one before doesn't touch it. */
+    private var generation = 0
     /** The visitor id playback uses: never the signed-in browser's, so watching isn't tied to it. */
     private var playbackVisitor: String?
     /** Restricted Mode: YouTube leaves out what may be mature, in every answer. */
@@ -75,8 +77,15 @@ public actor InnerTube {
         sessionObserver = observer
     }
 
+    /** Newer cookies for the same account; everything else about the session stays. */
+    public func updateCookies(_ cookies: [String: String]) {
+        session.cookies = cookies
+        sessionObserver?(session)
+    }
+
     public func setSession(_ newSession: WebSession) {
         session = newSession
+        generation += 1
         bootstrapped = false
         playbackVisitor = nil
         trustedStreams = nil
@@ -132,6 +141,7 @@ public actor InnerTube {
      */
     public func bootstrap(force: Bool = false) async {
         guard force || !bootstrapped else { return }
+        let mine = generation
         var request = URLRequest(url: URL(string: "https://www.youtube.com/?hl=\(session.hl)&gl=\(session.gl)")!)
         request.setValue(ClientProfile.safariUserAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
@@ -139,6 +149,11 @@ public actor InnerTube {
         if let cookie = session.cookieHeader { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
         guard let (data, response) = try? await urlSession.data(for: request),
               let html = String(data: data, encoding: .utf8) else { return }
+        guard mine == generation else {
+            // Signed in or out meanwhile: this page was for the session before.
+            await bootstrap()
+            return
+        }
         absorbCookies(response)
         let config = YtConfig(html: html)
         if let v = config.clientVersion { session.clientVersion = v }
@@ -147,7 +162,12 @@ public actor InnerTube {
             session.visitorData = v
         } else if session.visitorData == nil {
             // Google's consent page instead of youtube.com (the EU, without cookies).
-            session.visitorData = await fetchVisitorId(client: .web(version: session.clientVersion))
+            let visitor = await fetchVisitorId(client: .web(version: session.clientVersion))
+            guard mine == generation else {
+                await bootstrap()
+                return
+            }
+            session.visitorData = visitor
         }
         if session.isSignedIn {
             session.userSessionId = config.userSessionId ?? session.userSessionId
@@ -164,7 +184,7 @@ public actor InnerTube {
 
     // ------------------------------------------------------------ requests --
 
-    private func context(for client: ClientProfile, visitor: String?) -> [String: Any] {
+    private func context(for client: ClientProfile, visitor: String?, signedIn: Bool) -> [String: Any] {
         var c: [String: Any] = [
             "clientName": client.name,
             "clientVersion": client.version,
@@ -180,7 +200,7 @@ public actor InnerTube {
         // Every client of YouTube's has a visitor id; a request without one looks like a bot.
         if let visitor { c["visitorData"] = visitor }
         var user: [String: Any] = ["lockedSafetyMode": restrictedMode]
-        if client.name == "WEB", let delegated = session.delegatedSessionId, session.isSignedIn {
+        if client.name == "WEB", signedIn, let delegated = session.delegatedSessionId, session.isSignedIn {
             user["onBehalfOfUser"] = delegated
         }
         return [
@@ -201,8 +221,9 @@ public actor InnerTube {
         } else {
             visitor = await anonymousVisitor()
         }
+        let mine = generation
         var payload = body
-        payload["context"] = context(for: client, visitor: visitor)
+        payload["context"] = context(for: client, visitor: visitor, signedIn: signedIn)
         var request = URLRequest(url: URL(string: "https://\(client.host)/youtubei/v1/\(endpoint)?prettyPrint=false")!)
         request.httpMethod = "POST"
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
@@ -238,7 +259,8 @@ public actor InnerTube {
         } else {
             (data, response) = try await urlSession.data(for: request)
         }
-        if isWeb { absorbCookies(response) }
+        // An answer to a session signed out (or in) meanwhile has nothing to add to this one.
+        if isWeb, signedIn, mine == generation { absorbCookies(response) }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw InnerTubeError.http(http.statusCode)
         }

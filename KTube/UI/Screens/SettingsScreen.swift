@@ -420,7 +420,7 @@ private struct PrivacySettings: View {
         }
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                PrivacyPoint(icon: "eye.slash", text: "No analytics, no crash reporting, no ad or tracking SDKs. KTube talks only to YouTube, Google's sign-in page if you use it, and SponsorBlock.")
+                PrivacyPoint(icon: "eye.slash", text: "No analytics, no crash reporting, no ad or tracking SDKs. KTube talks only to YouTube, SponsorBlock and evropiani.com (for its announcements), and to Google's sign-in page if you use it. If you search by voice, Apple may turn what you say into text.")
                 PrivacyPoint(icon: "rectangle.slash", text: "Ads are left out of every feed and never played. YouTube's ad pings are never sent, and its watch-time pings only if you ask for your YouTube history (Account).")
                 PrivacyPoint(icon: "person.crop.circle.badge.questionmark", text: "Videos are played anonymously, without your account, so nothing you watch in KTube goes into your YouTube history unless you turn that on under Account.")
                 PrivacyPoint(icon: "link", text: "Shared links are clean: the tracking parameters YouTube adds (si=, feature=, pp=) are taken off.")
@@ -431,14 +431,19 @@ private struct PrivacySettings: View {
         }
         .confirmationDialog("Erase everything?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Erase", role: .destructive) {
+                model.player.close()
                 model.library.eraseAll()
+                model.downloads.cancelAll()
                 model.downloads.deleteAll()
+                HomeSeen.shared.clear()
+                TVStore.shared.forgetAll()
+                PlaybackLog.shared.clear()
                 ImageLoader.shared.clearDisk()
                 Task { await model.account.signOut(quietly: true) }
                 model.messages.show("Everything's erased")
             }
         } message: {
-            Text("History, searches, Watch Later, downloads and the YouTube session are removed from this phone.")
+            Text("History, searches, Watch Later, subscribed channels and groups, saved playlists, downloads and clips, linked TVs, the playback log and the YouTube sign-in are removed from this phone. Settings stay.")
         }
     }
 }

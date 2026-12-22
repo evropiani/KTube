@@ -369,7 +369,6 @@ struct RouteView: View {
         case .playlist(let id): PlaylistScreen(playlistId: id)
         case .history: HistoryScreen()
         case .watchLater: WatchLaterScreen()
-        case .accountPlaylist(let id, _): PlaylistScreen(playlistId: id, owned: true)
         case .accountPlaylists: AccountPlaylistsScreen()
         case .notifications: NotificationsScreen()
         case .hashtag(let tag): HashtagScreen(tag: tag)

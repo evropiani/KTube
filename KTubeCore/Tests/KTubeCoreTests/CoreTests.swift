@@ -299,4 +299,90 @@ final class CoreTests: XCTestCase {
         // A player answer without the pings (signed out, unplayable) gives none.
         XCTAssertNil(WatchHistoryReport.from(try JSON(data: Data(#"{"playabilityStatus": {"status": "ERROR"}}"#.utf8)), videoId: "x"))
     }
+
+    // ------------------------------------------------- odd input, no crash --
+
+    func testNumbersTooBigAreNoTimes() {
+        XCTAssertNil(Format.parseTimestamp("99999999999999999h"))
+        XCTAssertNil(Format.parseTimestamp("9223372036854775807"))
+        XCTAssertNil(Format.parseTimestamp("9223372036854775807s"))
+        XCTAssertNil(Format.parseDuration("9223372036854775807:59"))
+        XCTAssertEqual(Format.parseTimestamp("1h2m3s"), 3723)
+        XCTAssertNil(Format.parseCount("99999999999999999999999 views"))
+        XCTAssertEqual(Format.parseCount("1.2M views"), 1_200_000)
+        XCTAssertEqual(Format.clock(1e300), "0:00")
+        XCTAssertEqual(Links.parse("https://youtu.be/dQw4w9WgXcQ?t=99999999999999999h"), .video("dQw4w9WgXcQ", start: nil, playlist: nil))
+        XCTAssertEqual(Links.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ&start=9223372036854775807"), .video("dQw4w9WgXcQ", start: nil, playlist: nil))
+        XCTAssertEqual(Links.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ&start=90"), .video("dQw4w9WgXcQ", start: 90, playlist: nil))
+    }
+
+    func testJSONNumbersTooBigForAnInt() throws {
+        let json = try JSON(data: Data(#"{"a":1e40,"b":12,"c":1.5}"#.utf8))
+        XCTAssertNil(json["a"].int)
+        XCTAssertNil(json["a"].int64)
+        XCTAssertNotNil(json["a"].string)
+        XCTAssertEqual(json["b"].int, 12)
+        XCTAssertEqual(json["b"].string, "12")
+        XCTAssertEqual(json["c"].string, "1.5")
+    }
+
+    func testLinksOfTheAppItself() {
+        XCTAssertEqual(Links.youtube(fromAppLink: "ktube://watch?v=dQw4w9WgXcQ"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        XCTAssertEqual(Links.youtube(fromAppLink: "ktube://open?url=https%3A%2F%2Fyoutu.be%2FdQw4w9WgXcQ"), "https://youtu.be/dQw4w9WgXcQ")
+        XCTAssertEqual(Links.youtube(fromAppLink: "ktube:"), "https://www.youtube.com/")
+        XCTAssertEqual(Links.youtube(fromAppLink: "ktube:a"), "https://www.youtube.com/a")
+        XCTAssertEqual(Links.youtube(fromAppLink: "https://youtu.be/dQw4w9WgXcQ"), "https://youtu.be/dQw4w9WgXcQ")
+    }
+
+    // ------------------------------------------------- the parts of a title --
+
+    func testChannelNamesWithTellingWordsInThem() {
+        for name in ["videogamedunkey", "Video Essays", "Review Brah", "The View", "Watching Paint Dry", "Episode One", "Long Ago", "Premiere Pro Tips", "Streamed Music", "Updated Daily", "Lesson Planet", "3Blue1Brown", "1 Minute Views", "Chicago"] {
+            XCTAssertEqual(MetadataPart(name), .name, name)
+        }
+        for views in ["1.2M views", "1,234 views", "No views", "1 view", "12K watching", "853 watching now", "5 waiting"] {
+            XCTAssertEqual(MetadataPart(views), .views, views)
+        }
+        XCTAssertEqual(MetadataPart("1.2M", label: "1.2 million views"), .views)
+        for date in ["3 days ago", "1 year ago", "Streamed 2 hours ago", "Premiered 5 months ago", "Updated today", "Updated yesterday", "Updated 4 days ago", "Premieres 12/25/26, 5:00 PM", "Scheduled for 1/2/27, 6:00 PM"] {
+            XCTAssertEqual(MetadataPart(date), .date, date)
+        }
+        for count in ["12 videos", "1 video", "1,024 videos", "30 episodes", "8 lessons"] {
+            XCTAssertEqual(MetadataPart(count), .count, count)
+        }
+        XCTAssertEqual(MetadataPart("View full playlist"), .other)
+    }
+
+    func testLockupKeepsItsChannel() throws {
+        func lockup(_ parts: String) throws -> VideoItem? {
+            let json = try JSON(data: Data(#"{"contentId":"dQw4w9WgXcQ","contentType":"LOCKUP_CONTENT_TYPE_VIDEO","metadata":{"lockupMetadataViewModel":{"title":{"content":"T"},"metadata":{"contentMetadataViewModel":{"metadataRows":[\#(parts)]}}}}}"#.utf8))
+            if case .video(let video)? = ItemExtractor.lockup(json) { return video }
+            return nil
+        }
+        let plain = try lockup(#"{"metadataParts":[{"text":{"content":"videogamedunkey"}}]},{"metadataParts":[{"text":{"content":"5.1M views"}},{"text":{"content":"2 days ago"}}]}"#)
+        XCTAssertEqual(plain?.channelName, "videogamedunkey")
+        XCTAssertEqual(plain?.viewsText, "5.1M views")
+        XCTAssertEqual(plain?.publishedText, "2 days ago")
+        // A name that reads like a count, but opens a channel.
+        let linked = try lockup(#"{"metadataParts":[{"text":{"content":"100 Videos","commandRuns":[{"onTap":{"innertubeCommand":{"browseEndpoint":{"browseId":"UC123"}}}}]}}]},{"metadataParts":[{"text":{"content":"1 view"}}]}"#)
+        XCTAssertEqual(linked?.channelName, "100 Videos")
+        XCTAssertEqual(linked?.channelId, "UC123")
+    }
+
+    // --------------------------------------------------------- the session --
+
+    func testCookiesPastTheirDateGo() {
+        XCTAssertTrue(WebSession.isExpired("SID=x; expires=Mon, 01-Jan-1990 00:00:00 GMT; path=/"))
+        XCTAssertTrue(WebSession.isExpired("SID=EXPIRED; Expires=Thu, 01 Jan 1970 00:00:01 GMT"))
+        XCTAssertTrue(WebSession.isExpired("SID=x; Max-Age=0; Expires=Fri, 01 Jan 2100 00:00:00 GMT"))
+        XCTAssertFalse(WebSession.isExpired("SID=x; Expires=Fri, 01 Jan 2100 00:00:00 GMT"))
+        XCTAssertFalse(WebSession.isExpired("SID=x; path=/"))
+        var session = WebSession(cookies: ["SID": "old", "SAPISID": "s"])
+        XCTAssertTrue(session.absorb(setCookieHeaders: ["SID=x; expires=Mon, 01-Jan-1990 00:00:00 GMT"]))
+        XCTAssertNil(session.cookies["SID"])
+    }
+
+    func testFeedTextIsReadOnce() {
+        XCTAssertEqual(ChannelFeed.unescape("Tom &amp; Jerry &lt;3 &amp;lt;"), "Tom & Jerry <3 &lt;")
+    }
 }

@@ -80,7 +80,8 @@ public enum ChannelFeed {
 
     static func unescape(_ s: String) -> String {
         var out = s
-        for (k, v) in ["&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'"] {
+        // "&amp;" last: "&amp;lt;" stands for "&lt;", not for "<".
+        for (k, v) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&")] {
             out = out.replacingOccurrences(of: k, with: v)
         }
         return out

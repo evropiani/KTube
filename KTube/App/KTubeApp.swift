@@ -10,19 +10,9 @@ struct KTubeApp: App {
         WindowGroup {
             RootView()
                 .onOpenURL { url in
-                    _ = AppModel.shared.handle(link: Self.link(from: url))
+                    _ = AppModel.shared.handle(link: Links.youtube(fromAppLink: url.absoluteString))
                 }
         }
-    }
-
-    /** ktube://watch?v=… and ktube://open?url=… become the YouTube link they stand for. */
-    static func link(from url: URL) -> String {
-        guard url.scheme == "ktube" else { return url.absoluteString }
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        if let inner = items.first(where: { $0.name == "url" })?.value { return inner }
-        var rest = url.absoluteString
-        rest.removeFirst("ktube://".count)
-        return "https://www.youtube.com/" + rest
     }
 }
 
@@ -43,6 +33,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         ScreenshotDriver.start()
         #endif
         return true
+    }
+
+    /** iOS fetched the rest of a download while KTube was away. */
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        AppModel.shared.downloads.woken(completionHandler)
     }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {

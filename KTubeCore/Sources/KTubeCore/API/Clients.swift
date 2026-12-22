@@ -130,6 +130,11 @@ public struct WebSession: Codable, Sendable, Equatable {
         cookies["SAPISID"] != nil || cookies["__Secure-3PAPISID"] != nil
     }
 
+    /** Whether both are one sign-in, whatever else about them changed since. */
+    public func sameAccount(as other: WebSession) -> Bool {
+        isSignedIn && cookies["SAPISID"] == other.cookies["SAPISID"] && cookies["__Secure-3PAPISID"] == other.cookies["__Secure-3PAPISID"]
+    }
+
     public var cookieHeader: String? {
         guard !cookies.isEmpty else { return nil }
         return cookies.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
@@ -159,6 +164,28 @@ public struct WebSession: Codable, Sendable, Equatable {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
+    /** Whether a `Set-Cookie` header takes its cookie away: a Max-Age of nothing, or a date gone by. */
+    static func isExpired(_ header: String, now: Date = Date()) -> Bool {
+        var expires: String?
+        for part in header.split(separator: ";").dropFirst() {
+            let pair = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard pair.count == 2 else { continue }
+            switch pair[0].lowercased() {
+            case "max-age": if let seconds = Double(pair[1]) { return seconds <= 0 }
+            case "expires": expires = pair[1]
+            default: break
+            }
+        }
+        guard let expires else { return false }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        // "Thu, 01 Jan 1970 00:00:00 GMT", or with dashes as it was once written.
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        guard let date = formatter.date(from: expires.replacingOccurrences(of: "-", with: " ")) else { return false }
+        return date <= now
+    }
+
     /** Takes the cookies a response set (`Set-Cookie`), so the session stays fresh. */
     public mutating func absorb(setCookieHeaders headers: [String]) -> Bool {
         var changed = false
@@ -168,9 +195,7 @@ public struct WebSession: Codable, Sendable, Equatable {
                 guard let first = raw.split(separator: ";").first else { continue }
                 let pair = first.split(separator: "=", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
                 guard pair.count == 2, !pair[0].isEmpty else { continue }
-                let lower = raw.lowercased()
-                let expired = lower.contains("max-age=0") || lower.contains("expires=thu, 01 jan 1970") || lower.contains("expires=thu, 01-jan-1970")
-                if expired {
+                if Self.isExpired(raw) {
                     if cookies.removeValue(forKey: pair[0]) != nil { changed = true }
                 } else if cookies[pair[0]] != nil, cookies[pair[0]] != pair[1] {
                     // Only cookies the session already has are kept fresh; new

@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 import UIKit
 
@@ -6,6 +7,7 @@ struct DownloadsScreen: View {
     @Environment(\.theme) private var theme
     @State private var confirmDeleteAll = false
     @State private var showClips = false
+    @State private var playing: DownloadRecord?
 
     var body: some View {
         let c = theme.colors
@@ -66,7 +68,7 @@ struct DownloadsScreen: View {
                     .listRowSeparator(.hidden)
                 }
                 ForEach(records) { record in
-                    RecordRow(record: record)
+                    RecordRow(record: record) { playing = record }
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 12))
                         .swipeActions {
@@ -84,6 +86,39 @@ struct DownloadsScreen: View {
         } message: {
             Text("This frees \(Format.bytes(downloads.totalBytes)) on this phone.")
         }
+        .fullScreenCover(item: $playing) { ClipPlayer(url: downloads.fileURL($0)) }
+    }
+}
+
+/** A clip, played in iOS's own player: it's a few minutes at most, and has nothing else to it. */
+private struct ClipPlayer: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer
+
+    init(url: URL) {
+        _player = State(initialValue: AVPlayer(url: url))
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+            VideoPlayer(player: player).ignoresSafeArea(edges: .bottom)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(.black.opacity(0.6)))
+            }
+            .padding(12)
+            .accessibilityLabel("Close")
+        }
+        .onAppear {
+            AppModel.shared.player.pause()
+            try? AVAudioSession.sharedInstance().setActive(true)
+            player.play()
+        }
+        .onDisappear { player.pause() }
     }
 }
 
@@ -128,6 +163,7 @@ private struct ActiveRow: View {
 private struct RecordRow: View {
     @Environment(\.theme) private var theme
     let record: DownloadRecord
+    let playClip: () -> Void
 
     var body: some View {
         let c = theme.colors
@@ -135,7 +171,7 @@ private struct RecordRow: View {
         let url = model.downloads.fileURL(record)
         Button {
             if record.kind == .clip {
-                model.ui.shareItem = ShareItem(items: [url])
+                playClip()
             } else {
                 model.play(record.video)
             }
@@ -162,9 +198,7 @@ private struct RecordRow: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            if record.kind != .clip {
-                Button { model.play(record.video) } label: { Label("Play", systemImage: "play.fill") }
-            }
+            Button { if record.kind == .clip { playClip() } else { model.play(record.video) } } label: { Label("Play", systemImage: "play.fill") }
             if record.kind != .audio {
                 Button { Task { if await PhotoSaver.saveVideo(url) { model.messages.success("Saved to Photos") } } } label: {
                     Label("Save to Photos", systemImage: "photo.on.rectangle")

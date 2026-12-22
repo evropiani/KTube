@@ -109,26 +109,23 @@ struct WatchDetails: View {
         if !items.isEmpty {
             FeedItems(items: items)
                 .padding(.top, 6)
-            if relatedToken != nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding(20)
-                    .task(id: items.count) { await loadMoreRelated() }
+            if let relatedToken {
+                MoreRow(token: relatedToken) { await loadMoreRelated() }
             }
         }
     }
 
-    private func loadMoreRelated() async {
-        guard let token = relatedToken, !loadingMore else { return }
+    private func loadMoreRelated() async -> Bool {
+        guard let token = relatedToken, !loadingMore else { return true }
         loadingMore = true
         defer { loadingMore = false }
-        let id = AppModel.shared.player.video?.id
-        guard let page = try? await AppModel.shared.api.nextContinuation(token), id == AppModel.shared.player.video?.id else {
-            relatedToken = nil
-            return
-        }
+        let page = try? await AppModel.shared.api.nextContinuation(token)
+        // Another video's by now: its own list is on its way.
+        guard token == relatedToken else { return true }
+        guard let page else { return false }
         moreRelated += page.items
         relatedToken = page.continuation == token ? nil : page.continuation
+        return true
     }
 }
 
@@ -270,6 +267,7 @@ private struct ActionsRow: View {
             return
         }
         let id = video.id
+        let before = statusFor == id ? likeStatus : model.player.details?.likeStatus
         statusFor = id
         likeStatus = new
         Haptics.success()
@@ -281,6 +279,8 @@ private struct ActionsRow: View {
                 case .indifferent: try await model.api.removeLike(id)
                 }
             } catch {
+                // YouTube didn't take it: show it as it was (unless it was tapped again since).
+                if statusFor == id, likeStatus == new { likeStatus = before }
                 model.messages.error(error.localizedDescription)
             }
         }

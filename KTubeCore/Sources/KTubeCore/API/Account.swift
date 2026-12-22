@@ -45,6 +45,18 @@ extension InnerTube {
         return AccountParser.playlistChoices(json)
     }
 
+    /**
+     * Whether the account can change a playlist: YouTube lists the ones it can
+     * when asked where to save a video ([videoId], one of the playlist's own).
+     */
+    public func ownsPlaylist(_ playlistId: String, videoId: String?) async -> Bool {
+        guard session.isSignedIn else { return false }
+        // Watch Later and Liked videos.
+        if ["WL", "LL"].contains(playlistId) { return true }
+        guard let choices = try? await playlistChoices(for: videoId ?? "jNQXAC9IVRw") else { return false }
+        return choices.contains { $0.id == playlistId }
+    }
+
     public func addToPlaylist(_ playlistId: String, videoId: String) async throws {
         _ = try await signedInPost("browse/edit_playlist", ["playlistId": playlistId, "actions": [["addedVideoId": videoId, "action": "ACTION_ADD_VIDEO"]]])
     }

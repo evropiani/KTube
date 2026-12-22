@@ -100,6 +100,8 @@ struct CommentsSheet: View {
     @State private var count: String?
     @State private var sorts: [(title: String, token: String)] = []
     @State private var sortTitle = "Top"
+    /** Which load of the list is the last one asked for. */
+    @State private var listing = UUID()
     @State private var loading = true
     @State private var failed: String?
 
@@ -148,11 +150,8 @@ struct CommentsSheet: View {
                             composing = true
                         }
                     }
-                    if continuation != nil {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(16)
-                            .task(id: comments.count) { await more() }
+                    if let continuation {
+                        MoreRow(token: continuation) { await more() }
                     }
                 }
                 .padding(16)
@@ -238,10 +237,16 @@ struct CommentsSheet: View {
             loading = false
             return
         }
+        // Another order picked before this one came: only the last pick counts.
+        let mine = UUID()
+        listing = mine
         loading = true
+        failed = nil
         comments = []
+        continuation = nil
         do {
             let page = try await AppModel.shared.api.comments(token)
+            guard listing == mine else { return }
             comments = page.comments
             continuation = page.continuation
             if let params = page.createParams { createParams = params }
@@ -250,6 +255,7 @@ struct CommentsSheet: View {
             // The first page of a video's comments is only the header: fetch the comments themselves.
             if comments.isEmpty, let next = continuation {
                 let more = try await AppModel.shared.api.comments(next)
+                guard listing == mine else { return }
                 comments = more.comments
                 continuation = more.continuation
                 if let params = more.createParams { createParams = params }
@@ -257,20 +263,21 @@ struct CommentsSheet: View {
                 if count == nil, let text = more.countText { count = text.replacingOccurrences(of: " Comments", with: "") }
             }
         } catch {
+            guard listing == mine else { return }
             failed = error.localizedDescription
         }
         loading = false
     }
 
-    private func more() async {
-        guard let token = continuation else { return }
-        guard let page = try? await AppModel.shared.api.comments(token) else {
-            continuation = nil
-            return
-        }
+    private func more() async -> Bool {
+        guard let token = continuation else { return true }
+        let page = try? await AppModel.shared.api.comments(token)
+        guard token == continuation else { return true }
+        guard let page else { return false }
         let seen = Set(comments.map(\.id))
         comments += page.comments.filter { !seen.contains($0.id) }
         continuation = page.continuation == token ? nil : page.continuation
+        return true
     }
 }
 

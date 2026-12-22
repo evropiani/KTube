@@ -5,7 +5,9 @@ import SwiftUI
 @Observable
 final class TVStore {
     static let shared = TVStore()
-    private static let key = "linkedScreens"
+    private static let key = "linked-tvs"
+    /** Where they were before 1.9.1. A TV's token lets anyone play on it, so it belongs in the Keychain. */
+    private static let oldKey = "linkedScreens"
 
     private(set) var screens: [LinkedScreen] = []
     /** The TV the video was last sent to. */
@@ -13,14 +15,28 @@ final class TVStore {
     let link = TVLink()
 
     private init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
+        let old = UserDefaults.standard.data(forKey: Self.oldKey)
+        if let data = Keychain.get(Self.key).map({ Data($0.utf8) }) ?? old,
            let saved = try? JSONDecoder().decode([LinkedScreen].self, from: data) {
             screens = saved
         }
+        if old != nil {
+            save()
+            UserDefaults.standard.removeObject(forKey: Self.oldKey)
+        }
+    }
+
+    /** Unlinks them all, for Settings → Privacy → Erase. */
+    func forgetAll() {
+        screens = []
+        current = nil
+        save()
+        UserDefaults.standard.removeObject(forKey: Self.oldKey)
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(screens) { UserDefaults.standard.set(data, forKey: Self.key) }
+        guard !screens.isEmpty else { return Keychain.delete(Self.key) }
+        if let data = try? JSONEncoder().encode(screens) { Keychain.set(String(decoding: data, as: UTF8.self), for: Self.key) }
     }
 
     func pair(_ code: String) async throws -> LinkedScreen {

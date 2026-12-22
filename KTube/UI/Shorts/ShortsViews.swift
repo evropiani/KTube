@@ -242,8 +242,10 @@ final class ShortsPagerController: UIViewController, UICollectionViewDataSource,
         let new = shorts.videos.map(\.id)
         guard new != ids else { return }
         let old = ids
+        // Asked before the list grows: a pager not laid out yet counts now, and would take the new ones for old.
+        let counted = collection.numberOfItems(inSection: 0)
         ids = new
-        if !old.isEmpty, new.count > old.count, Array(new.prefix(old.count)) == old {
+        if !old.isEmpty, counted == old.count, new.count > old.count, Array(new.prefix(old.count)) == old {
             collection.insertItems(at: (old.count..<new.count).map { IndexPath(item: $0, section: 0) })
         } else {
             collection.reloadData()

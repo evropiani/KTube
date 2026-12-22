@@ -29,7 +29,7 @@ public enum Links {
         guard let url = URL(string: urlString), let host = url.host?.lowercased() else { return nil }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func query(_ name: String) -> String? { items.first { $0.name == name }?.value }
-        let start = query("t").flatMap(Format.parseTimestamp) ?? query("start").flatMap(Int.init)
+        let start = query("t").flatMap(Format.parseTimestamp) ?? query("start").flatMap(Format.parseTimestamp)
         let path = url.path
         let parts = path.split(separator: "/").map(String.init)
 
@@ -63,6 +63,18 @@ public enum Links {
         }
         if let list = query("list") { return .playlist(list) }
         return nil
+    }
+
+    /**
+     * "ktube://watch?v=…" and "ktube://open?url=…" as the YouTube link they
+     * stand for; any other link as it is. Any page can open one, so nothing
+     * about it is taken for granted.
+     */
+    public static func youtube(fromAppLink link: String) -> String {
+        guard link.lowercased().hasPrefix("ktube:") else { return link }
+        if let inner = URLComponents(string: link)?.queryItems?.first(where: { $0.name == "url" })?.value { return inner }
+        let rest = link.dropFirst("ktube:".count).drop { $0 == "/" }
+        return "https://www.youtube.com/" + rest
     }
 
     /** A link to share: short, and without the tracking parameters (`si`, `pp`, `feature`). */

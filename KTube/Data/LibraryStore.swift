@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
 struct HistoryEntry: Codable, Hashable, Identifiable {
     var video: VideoItem
@@ -30,6 +31,39 @@ final class LibraryStore {
         var searches: [String] = []
         /** Optional, so a library saved before there were groups still loads. */
         var groups: [ChannelGroup]?
+
+        init(history: [HistoryEntry], watchLater: [VideoItem], subscriptions: [ChannelItem], playlists: [PlaylistItem], searches: [String], groups: [ChannelGroup]?) {
+            self.history = history
+            self.watchLater = watchLater
+            self.subscriptions = subscriptions
+            self.playlists = playlists
+            self.searches = searches
+            self.groups = groups
+        }
+
+        /** What a list can't be read from is left out, not the whole library with it. */
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            history = (try c.decodeIfPresent(Readable<HistoryEntry>.self, forKey: .history))?.items ?? []
+            watchLater = (try c.decodeIfPresent(Readable<VideoItem>.self, forKey: .watchLater))?.items ?? []
+            subscriptions = (try c.decodeIfPresent(Readable<ChannelItem>.self, forKey: .subscriptions))?.items ?? []
+            playlists = (try c.decodeIfPresent(Readable<PlaylistItem>.self, forKey: .playlists))?.items ?? []
+            searches = (try c.decodeIfPresent(Readable<String>.self, forKey: .searches))?.items ?? []
+            groups = (try c.decodeIfPresent(Readable<ChannelGroup>.self, forKey: .groups))?.items
+        }
+    }
+
+    /** The entries of a list that can be read. */
+    private struct Readable<Item: Decodable>: Decodable {
+        private struct Entry: Decodable {
+            let item: Item?
+            init(from decoder: Decoder) throws { item = try? Item(from: decoder) }
+        }
+
+        let items: [Item]
+        init(from decoder: Decoder) throws {
+            items = try decoder.singleValueContainer().decode([Entry].self).compactMap(\.item)
+        }
     }
 
     private(set) var history: [HistoryEntry] = []
@@ -41,24 +75,60 @@ final class LibraryStore {
     private(set) var groups: [ChannelGroup] = []
 
     @ObservationIgnored private var saveTask: Task<Void, Never>?
-    private let file: URL = {
+    /** The library is there but can't be opened yet: nothing is saved over it. */
+    @ObservationIgnored private var locked = false
+    private static let folder: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base.appendingPathComponent("library.json")
+        return base
     }()
+    private let file = LibraryStore.folder.appendingPathComponent("library.json")
+    /** The library as it was when KTube last started, in case the file can't be read one day. */
+    private let copy = LibraryStore.folder.appendingPathComponent("library-copy.json")
+    /** One that couldn't be read, kept instead of written over. */
+    private let damaged = LibraryStore.folder.appendingPathComponent("library-damaged.json")
 
     init() {
-        if let data = try? Data(contentsOf: file), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
-            history = snapshot.history
-            watchLater = snapshot.watchLater
-            subscriptions = snapshot.subscriptions
-            playlists = snapshot.playlists
-            searches = snapshot.searches
-            groups = snapshot.groups ?? []
+        load()
+        guard locked else { return }
+        // iOS started KTube before the phone was unlocked for the first time.
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.locked else { return }
+                self.load()
+            }
         }
     }
 
+    private func load() {
+        locked = false
+        let fm = FileManager.default
+        let data = try? Data(contentsOf: file)
+        if data == nil, fm.fileExists(atPath: file.path), !UIApplication.shared.isProtectedDataAvailable {
+            locked = true
+            return
+        }
+        var snapshot = data.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        if snapshot != nil {
+            try? data?.write(to: copy, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } else {
+            if fm.fileExists(atPath: file.path) {
+                try? fm.removeItem(at: damaged)
+                try? fm.moveItem(at: file, to: damaged)
+            }
+            snapshot = (try? Data(contentsOf: copy)).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        }
+        guard let snapshot else { return }
+        history = snapshot.history
+        watchLater = snapshot.watchLater
+        subscriptions = snapshot.subscriptions
+        playlists = snapshot.playlists
+        searches = snapshot.searches
+        groups = snapshot.groups ?? []
+    }
+
     private func save() {
+        guard !locked else { return }
         saveTask?.cancel()
         let snapshot = Snapshot(history: history, watchLater: watchLater, subscriptions: subscriptions, playlists: playlists, searches: searches, groups: groups)
         let file = self.file
@@ -218,7 +288,11 @@ final class LibraryStore {
     func eraseAll() {
         history = []
         watchLater = []
+        subscriptions = []
+        playlists = []
         searches = []
+        groups = []
+        for url in [copy, damaged] { try? FileManager.default.removeItem(at: url) }
         save()
     }
 }
