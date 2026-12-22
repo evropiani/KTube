@@ -5,36 +5,36 @@
   "tintColor": "#C2410C",
   "screenshots": [
     {
-      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/1-watch.jpg",
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/1-watch.jpg?v=2026-12-22",
       "width": 1206,
       "height": 2622
     },
     {
-      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/2-mini.jpg",
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/2-mini.jpg?v=2026-12-22",
       "width": 1206,
       "height": 2622
     },
     {
-      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/3-search.jpg",
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/3-search.jpg?v=2026-12-22",
       "width": 1206,
       "height": 2622
     },
     {
-      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/4-channel.jpg",
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/4-description.jpg?v=2026-12-22",
       "width": 1206,
       "height": 2622
     },
     {
-      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/5-library.jpg",
+      "imageURL": "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/5-library.jpg?v=2026-12-22",
       "width": 1206,
       "height": 2622
     }
   ],
   "screenshotURLs": [
-    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/1-watch.jpg",
-    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/2-mini.jpg",
-    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/3-search.jpg",
-    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/4-channel.jpg",
-    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/5-library.jpg"
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/1-watch.jpg?v=2026-12-22",
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/2-mini.jpg?v=2026-12-22",
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/3-search.jpg?v=2026-12-22",
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/4-description.jpg?v=2026-12-22",
+    "https://raw.githubusercontent.com/evropiani/KTube/main/docs/screenshots/5-library.jpg?v=2026-12-22"
   ]
 }
