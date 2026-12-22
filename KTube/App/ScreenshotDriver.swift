@@ -140,6 +140,19 @@ enum ScreenshotDriver {
             case "downloads":
                 model.ui.select(.downloads)
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
+            case "downloadrun":
+                model.ui.select(.downloads)
+                note = await downloadRun()
+            case "downloadcut":
+                // Closed by the script as soon as some of it is there; "downloadresume" comes next.
+                model.ui.select(.downloads)
+                clearDownloads()
+                model.downloads.download(testVideo, kind: .video, height: 1080)
+                note = await waitForDownload(seconds: 60) { $0.progress > 0 } + " then closed"
+            case "downloadresume":
+                model.ui.select(.downloads)
+                note = "after a restart: \(percent(model.downloads.activeDownload(testVideo.id)?.progress)) at the start, "
+                note += await waitForDownload(seconds: 80) { _ in false } + " " + (await checkDownload())
             case "settings":
                 model.ui.select(.library)
                 model.ui.push(.settings)
@@ -263,6 +276,57 @@ enum ScreenshotDriver {
             if !group.channels.isEmpty { model.library.saveGroup(group) }
         }
         return model.library.groups.first
+    }
+
+    private static func percent(_ value: Double?) -> String { value.map { "\(Int($0 * 100))%" } ?? "not there" }
+
+    private static func clearDownloads() {
+        let downloads = AppModel.shared.downloads
+        downloads.cancelAll()
+        downloads.deleteAll()
+    }
+
+    /** Until the test video is downloaded, its download failed, or [enough] says so. */
+    private static func waitForDownload(seconds: Double, until enough: (ActiveDownload) -> Bool) async -> String {
+        let downloads = AppModel.shared.downloads
+        let began = Date()
+        var last: Double?
+        while Date().timeIntervalSince(began) < seconds {
+            if downloads.isDownloaded(testVideo.id) { return "done after \(Int(Date().timeIntervalSince(began))) s" }
+            if let job = downloads.activeDownload(testVideo.id) {
+                if case .failed(let why) = job.state { return "failed: \(why)" }
+                last = job.progress
+                if enough(job) { return percent(last) }
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return "not done, at \(percent(last))"
+    }
+
+    /** Whether the downloaded file is a whole video. */
+    private static func checkDownload() async -> String {
+        let downloads = AppModel.shared.downloads
+        guard let record = downloads.localVideo(testVideo.id) else { return "file=none" }
+        let asset = AVURLAsset(url: downloads.fileURL(record))
+        let playable = (try? await asset.load(.isPlayable)) ?? false
+        let seconds = (try? await asset.load(.duration).seconds) ?? 0
+        let tracks = (try? await asset.load(.tracks).count) ?? 0
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: DownloadManager.unfinished.path)) ?? []
+        return "file=\(record.bytes / 1_000_000) MB playable=\(playable) seconds=\(Int(seconds)) of \(Int(record.duration)) tracks=\(tracks) leftovers=\(left.filter { $0 != "list.json" }.count)"
+    }
+
+    /** A real download, with KTube told in the middle of it that it's being left, and ten seconds later that it's back. */
+    private static func downloadRun() async -> String {
+        let model = AppModel.shared
+        clearDownloads()
+        model.downloads.download(testVideo, kind: .video, height: 1080)
+        var note = "left at " + (await waitForDownload(seconds: 40) { $0.progress > 0 })
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        let away = Date()
+        note += ", back at " + (await waitForDownload(seconds: 15) { _ in Date().timeIntervalSince(away) > 10 })
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        note += ", " + (await waitForDownload(seconds: 60) { _ in false })
+        return note + " " + (await checkDownload())
     }
 
     /** A sheet's page over everything. */

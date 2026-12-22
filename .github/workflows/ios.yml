@@ -160,7 +160,7 @@ jobs:
             fi
             SIMCTL_CHILD_KTUBE_SCREEN=$2 xcrun simctl launch "$1" app.ktube.ios
             DATA=$(xcrun simctl get_app_container "$1" app.ktube.ios data)
-            for i in $(seq 1 90); do
+            for i in $(seq 1 150); do
               [ -f "$DATA/Documents/ktube-ready-$2" ] && break
               sleep 1
             done
@@ -179,7 +179,7 @@ jobs:
             exit 0
           fi
           # The group screens come last: they follow a few channels.
-          for screen in ${SCREENS:-home homescroll homescrollold watch jump controls chapters playersettings fullscreen fullupright mini comments livechat description whatsnew download clip shorts shortsclear likes shortsviewer playbacklog search channel library subscriptions settings downloads groups groupchannels grouplibrary groupedit groupchannel grouppick}; do
+          for screen in ${SCREENS:-home homescroll homescrollold watch jump controls chapters playersettings fullscreen fullupright mini comments livechat description whatsnew download downloadrun downloadcut downloadresume clip shorts shortsclear likes shortsviewer playbacklog search channel library subscriptions settings downloads groups groupchannels grouplibrary groupedit groupchannel grouppick}; do
             shoot "$UDID" "$screen" "$screen"
           done
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "KTube"' > shots/log.txt 2>&1 || true
