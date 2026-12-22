@@ -49,9 +49,11 @@ jobs:
 
       # Files shaped like YouTube's, served with byte ranges, for the test
       # that plays through FilesPlayback in AVPlayer and jumps to minute 10.
+      # Not on Intel, where Homebrew builds ffmpeg from source for an hour: the test is skipped then.
       - name: Test files for the files player
-        if: github.ref != 'refs/heads/main'
+        if: github.ref != 'refs/heads/main' && inputs.runner != 'macos-15-intel'
         continue-on-error: true
+        timeout-minutes: 10
         run: .github/scripts/dash-files.sh "$RUNNER_TEMP/dash"
 
       - name: Core tests
