@@ -15,6 +15,10 @@ on:
         description: "Only take the store screenshots (to the ci-screenshots branch), no release"
         type: boolean
         default: false
+      screens:
+        description: "On a branch: only these screens in the simulator, separated by spaces (all when empty)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -62,7 +66,7 @@ jobs:
       - name: YouTube from this runner (for information)
         if: github.ref != 'refs/heads/main'
         continue-on-error: true
-        run: KTUBE_LIVE=1 swift test --package-path KTubeCore --filter "LiveTests/testPlayer" 2>&1 | grep -E "^player|error|failed|Executed" || true
+        run: KTUBE_LIVE=1 swift test --package-path KTubeCore --filter "LiveTests/(testPlayer|testUploads)" 2>&1 | grep -E "^player|^uploads|error|failed|Executed" || true
         shell: bash
 
       - name: Build (simulator, debug)
@@ -89,6 +93,7 @@ jobs:
         timeout-minutes: 40
         env:
           STORE: ${{ inputs.screenshots && '1' || '' }}
+          SCREENS: ${{ inputs.screens }}
         run: |
           set -x
           mkdir -p shots
@@ -143,13 +148,15 @@ jobs:
             cat shots/*.txt | head -60
             exit 0
           fi
-          for screen in home homescroll homescrollold watch jump controls chapters playersettings fullscreen fullupright mini comments livechat description whatsnew download clip shorts shortsclear likes shortsviewer playbacklog search channel library subscriptions settings downloads; do
+          # The group screens come last: they follow a few channels.
+          for screen in ${SCREENS:-home homescroll homescrollold watch jump controls chapters playersettings fullscreen fullupright mini comments livechat description whatsnew download clip shorts shortsclear likes shortsviewer playbacklog search channel library subscriptions settings downloads groups groupchannels grouplibrary groupedit groupchannel grouppick}; do
             shoot "$UDID" "$screen" "$screen"
           done
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "KTube"' > shots/log.txt 2>&1 || true
           head -c 300000 shots/log.txt > shots/log-head.txt || true
           rm -f shots/log.txt
           xcrun simctl shutdown "$UDID" || true
+          if [ -n "$SCREENS" ]; then cat shots/*.txt | head -60; exit 0; fi
           # A big iPhone turned sideways counts as wide: Home must keep its place there too.
           MAX=$(phone max)
           if [ -n "$MAX" ]; then

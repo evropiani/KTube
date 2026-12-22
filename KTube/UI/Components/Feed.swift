@@ -101,13 +101,14 @@ final class FeedModel {
         error = nil
     }
 
-    func reset(first: @escaping () async throws -> FeedPage) {
+    /** Empties the list for another feed. With [loading], its load is about to follow, and the list waits for that one. */
+    func reset(loading: Bool = false, first: @escaping () async throws -> FeedPage) {
         generation += 1
         self.first = first
         items = []
         continuation = nil
         loaded = false
-        loading = false
+        self.loading = loading
         error = nil
     }
 

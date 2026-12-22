@@ -546,8 +546,8 @@ public actor InnerTube {
     // ------------------------------------------------------------ files --
 
     /** A plain GET (captions, RSS feeds), as Safari. */
-    public func get(_ url: URL) async throws -> Data {
-        var request = URLRequest(url: url)
+    public func get(_ url: URL, timeout: TimeInterval = 20) async throws -> Data {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.setValue(ClientProfile.safariUserAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await urlSession.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {

@@ -376,6 +376,7 @@ struct RouteView: View {
         case .accountHistory: AccountHistoryScreen()
         case .localSubscriptions: LocalSubscriptionsScreen()
         case .subscriptions: SubscriptionsScreen(asPage: true)
+        case .channelGroup(let id): SubscriptionsScreen(asPage: true, group: id)
         case .settings: SettingsScreen()
         case .settingsPage(let page): SettingsPageView(page: page)
         }

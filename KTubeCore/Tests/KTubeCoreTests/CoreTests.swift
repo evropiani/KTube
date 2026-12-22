@@ -123,6 +123,62 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(entries[0].video.viewsText, "1.2K views")
     }
 
+    func testParseAgo() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func days(_ text: String) -> Double? { Format.parseAgo(text, now: now).map { now.timeIntervalSince($0) / 86400 } }
+        XCTAssertEqual(days("3 days ago"), 3.5)
+        XCTAssertEqual(days("Streamed 2 weeks ago"), 17.5)
+        XCTAssertEqual(days("1 month ago"), 45)
+        XCTAssertEqual(days("12 hours ago"), 12.5 / 24)
+        XCTAssertEqual(days("30 minutes ago")!, 30.5 / 1440, accuracy: 0.0001)
+        XCTAssertEqual(days("2y ago"), 2.5 * 365)
+        XCTAssertNil(days("Premieres 12/24/26"))
+        XCTAssertNil(days("Scheduled for 12/24/26, 6:00 PM"))
+        XCTAssertNil(days(""))
+    }
+
+    func testChannelUploadsMerge() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func at(_ days: Double) -> Date { now.addingTimeInterval(-days * 86400) }
+        func video(_ id: String, _ ago: String?, short: Bool = false) -> VideoItem {
+            VideoItem(id: id, title: id, durationText: "4:04", publishedText: ago, isShort: short)
+        }
+        func entry(_ id: String, _ days: Double, short: Bool = false) -> ChannelFeed.Entry {
+            ChannelFeed.Entry(video: VideoItem(id: id, title: id, isShort: short), published: at(days))
+        }
+        let page = [video("premiere", "Premieres 12/24/26"), video("a", "2 days ago"), video("b", "2 days ago"), video("c", "3 weeks ago")]
+        // The feed's own dates count; its Shorts stay out, its stream comes in.
+        let both = ChannelFeed.merge(page: page, feed: [entry("s", 0.5, short: true), entry("stream", 1), entry("a", 2.2), entry("b", 2.9)], now: now)
+        XCTAssertEqual(both.map(\.video.id), ["stream", "premiere", "a", "b", "c"])
+        XCTAssertEqual(both[2].published, at(2.2))
+        XCTAssertEqual(both[2].video.durationText, "4:04")
+        // The page alone, with the feed not answering: its order stays.
+        let alone = ChannelFeed.merge(page: page, feed: [], now: now)
+        XCTAssertEqual(alone.map(\.video.id), ["premiere", "a", "b", "c"])
+        XCTAssertEqual(alone[2].published, at(2.5))
+        // The feed alone.
+        XCTAssertEqual(ChannelFeed.merge(page: [], feed: [entry("x", 3), entry("y", 1), entry("z", 2, short: true)], now: now).map(\.video.id), ["y", "x"])
+        // No dates at all: nothing is lost, and the order stays.
+        XCTAssertEqual(ChannelFeed.merge(page: [video("1", nil), video("2", nil)], feed: [], now: now).map(\.video.id), ["1", "2"])
+    }
+
+    func testChannelGroups() throws {
+        let a = ChannelItem(id: "UCa", title: "A"), b = ChannelItem(id: "UCb", title: "B"), c = ChannelItem(id: "UCc", title: "C")
+        var group = ChannelGroup(name: "Music", channels: [a, b])
+        group.set(c, true)
+        group.set(c, true)
+        XCTAssertEqual(group.channels, [a, b, c])
+        group.set(a, false)
+        XCTAssertFalse(group.contains("UCa"))
+        // C isn't among the channels offered, so it stays though it isn't picked.
+        group.pick(["UCa"], from: [a, b])
+        XCTAssertEqual(group.channels, [c, a])
+        XCTAssertEqual(try JSONDecoder().decode(ChannelGroup.self, from: JSONEncoder().encode(group)), group)
+        XCTAssertEqual(ChannelGroup.cleanName("  Tech\n"), "Tech")
+        XCTAssertTrue(ChannelGroup.isTaken("music", in: [group]))
+        XCTAssertFalse(ChannelGroup.isTaken("music", in: [group], except: group.id))
+    }
+
     func testMix() {
         let a = [VideoItem(id: "a1", title: ""), VideoItem(id: "a2", title: "")]
         let b = [VideoItem(id: "b1", title: ""), VideoItem(id: "a1", title: ""), VideoItem(id: "b3", title: "")]

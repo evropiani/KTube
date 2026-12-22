@@ -40,6 +40,8 @@ and you can download them or save clips.
   playlists, likes, comments, notifications and Watch Later, and to switch
   between your channels. Without an account, KTube builds a home feed on the
   phone from what you watch and the channels you follow.
+- **Channel groups.** Sort your subscriptions into groups like Music or Tech,
+  each with its own feed, with or without an account. They stay on the phone.
 - **Home never repeats itself.** A refresh (pull down, or tap Home again)
   leaves out every video Home showed you in the last three days and digs
   further into YouTube's feed for new ones. Signed in, you can let KTube add

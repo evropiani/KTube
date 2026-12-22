@@ -39,6 +39,8 @@ enum Route: Hashable {
     case accountHistory
     case localSubscriptions
     case subscriptions
+    /** The subscriptions page, on one of the channel groups. */
+    case channelGroup(String)
     case settings
     case settingsPage(SettingsPage)
     case notifications
@@ -312,7 +314,7 @@ final class AppModel {
                     account.subscribedIds.remove(channel.id)
                 } else {
                     try await api.subscribe(channel.id)
-                    account.subscribedIds.insert(channel.id)
+                    account.noteSubscribed(channel)
                 }
                 Haptics.success()
                 return !currentlySubscribed
@@ -324,6 +326,26 @@ final class AppModel {
         library.toggleSubscription(channel)
         Haptics.success()
         return library.isSubscribed(channel.id)
+    }
+
+    /** The channels subscribed to: the account's when signed in, the phone's otherwise. */
+    var subscriptions: [ChannelItem] {
+        account.isSignedIn ? account.subscribedChannels : library.subscriptions
+    }
+
+    /**
+     * A group's channels, by name. Only those subscribed to now: one you
+     * unsubscribe from leaves the group's feed, and is back in it when you
+     * subscribe again. Until YouTube has said what the account subscribes to,
+     * all of them.
+     */
+    func channels(in group: ChannelGroup) -> [ChannelItem] {
+        let known = Dictionary(subscriptions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let unknown = account.isSignedIn && !account.subscriptionsLoaded
+        return group.channels
+            .filter { unknown || isSubscribed($0.id) }
+            .map { known[$0.id] ?? $0 }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
     // --------------------------------------------------------- watch later --

@@ -283,6 +283,29 @@ final class LiveTests: XCTestCase {
         XCTAssertGreaterThan(entries.count, 5)
     }
 
+    /** What a channel group's feed is made of, from both of its sources and from each alone. */
+    func testUploads() async throws {
+        for (name, id) in [("Blender", "UCSMOQeBJ2RAnuFungnQOxLg"), ("MrBeast", "UCX6OQ3DkcsbYNE6H8uQQuVA")] {
+            let channel = ChannelItem(id: id, title: name)
+            let feed = try? await api.publicFeed(channel)
+            let page = try? await api.videosPage(channel)
+            print("uploads", name, "feed", feed?.count ?? -1, "shorts in it", feed?.filter(\.video.isShort).count ?? -1, "page", page?.count ?? -1, "with length", page?.filter { $0.durationText != nil }.count ?? -1, "with a date", page?.filter { $0.publishedText.flatMap { Format.parseAgo($0) } != nil }.count ?? -1)
+            let page30 = page ?? []
+            for entry in (feed ?? []).filter({ e in page30.contains { $0.id == e.video.id } }).prefix(4) {
+                let text = page30.first { $0.id == entry.video.id }?.publishedText ?? "-"
+                let off = Format.parseAgo(text).map { $0.timeIntervalSince(entry.published) / 3600 }
+                print("uploads   date", text, "is", Format.ago(entry.published), "off by hours", off.map { Int($0) } ?? -1)
+            }
+            let all = try await api.uploads(channel, detailed: true)
+            let light = try await api.uploads(channel, detailed: false)
+            print("uploads", name, "detailed", all.count, "light", light.count, "newest", all.prefix(3).map { "\($0.video.title.prefix(24)) \($0.video.durationText ?? "-") \($0.video.publishedText ?? "-")" })
+            XCTAssertGreaterThan(all.count, 10)
+            XCTAssertFalse(light.isEmpty)
+            XCTAssertFalse(all.contains { $0.video.isShort })
+            XCTAssertEqual(all.map(\.published), all.map(\.published).sorted(by: >))
+        }
+    }
+
     func testSponsorBlock() async throws {
         // A video with known sponsor segments (Linus Tech Tips).
         let segments = await SponsorBlock.segments(videoId: "4LdIvyfzoGY", categories: Set(SponsorCategory.allCases))

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 struct HistoryEntry: Codable, Hashable, Identifiable {
     var video: VideoItem
@@ -14,7 +15,8 @@ struct HistoryEntry: Codable, Hashable, Identifiable {
 
 /**
  * What KTube keeps on the phone, and only there: your history, Watch Later,
- * the channels you follow without an account, saved playlists and searches.
+ * the channels you follow without an account, your channel groups, saved
+ * playlists and searches.
  * None of it is sent anywhere.
  */
 @MainActor
@@ -26,6 +28,8 @@ final class LibraryStore {
         var subscriptions: [ChannelItem] = []
         var playlists: [PlaylistItem] = []
         var searches: [String] = []
+        /** Optional, so a library saved before there were groups still loads. */
+        var groups: [ChannelGroup]?
     }
 
     private(set) var history: [HistoryEntry] = []
@@ -33,6 +37,8 @@ final class LibraryStore {
     private(set) var subscriptions: [ChannelItem] = []
     private(set) var playlists: [PlaylistItem] = []
     private(set) var searches: [String] = []
+    /** Subscriptions sorted into groups, in the order they're shown. */
+    private(set) var groups: [ChannelGroup] = []
 
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     private let file: URL = {
@@ -48,12 +54,13 @@ final class LibraryStore {
             subscriptions = snapshot.subscriptions
             playlists = snapshot.playlists
             searches = snapshot.searches
+            groups = snapshot.groups ?? []
         }
     }
 
     private func save() {
         saveTask?.cancel()
-        let snapshot = Snapshot(history: history, watchLater: watchLater, subscriptions: subscriptions, playlists: playlists, searches: searches)
+        let snapshot = Snapshot(history: history, watchLater: watchLater, subscriptions: subscriptions, playlists: playlists, searches: searches, groups: groups)
         let file = self.file
         saveTask = Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -149,6 +156,28 @@ final class LibraryStore {
             subscriptions[index] = updated
             save()
         }
+    }
+
+    // ------------------------------------------------------------- groups --
+
+    /** Saves a new group (at the end) or a changed one (in its place). */
+    func saveGroup(_ group: ChannelGroup) {
+        if let index = groups.firstIndex(where: { $0.id == group.id }) {
+            groups[index] = group
+        } else {
+            groups.append(group)
+        }
+        save()
+    }
+
+    func deleteGroup(_ id: String) {
+        groups.removeAll { $0.id == id }
+        save()
+    }
+
+    func moveGroups(from: IndexSet, to: Int) {
+        groups.move(fromOffsets: from, toOffset: to)
+        save()
     }
 
     // ----------------------------------------------------------- playlists --

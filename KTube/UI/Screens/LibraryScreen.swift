@@ -85,7 +85,7 @@ private struct SubscriptionsShelf: View {
         let c = theme.colors
         let model = AppModel.shared
         let signedIn = model.account.isSignedIn
-        let channels = signedIn ? model.account.subscribedChannels : model.library.subscriptions
+        let channels = model.subscriptions
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(title: "Subscriptions", action: { model.open(.subscriptions) })
             if channels.isEmpty {
@@ -94,25 +94,20 @@ private struct SubscriptionsShelf: View {
                     .foregroundStyle(c.ink3)
                     .padding(.horizontal, 16)
             } else {
+                ChannelsShelf(channels: Array(channels.prefix(40)))
+            }
+            // Straight to a group's own feed.
+            if !model.library.groups.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 14) {
-                        ForEach(channels.prefix(40)) { channel in
-                            Button { model.open(.channel(channel.id)) } label: {
-                                VStack(spacing: 5) {
-                                    Avatar(url: channel.avatar, name: channel.title, size: 56)
-                                    Text(channel.title)
-                                        .font(KFont.labelSmall)
-                                        .foregroundStyle(c.ink2)
-                                        .lineLimit(1)
-                                        .frame(width: 64)
-                                }
-                            }
-                            .buttonStyle(PressScaleStyle())
+                    HStack(spacing: 8) {
+                        ForEach(model.library.groups) { group in
+                            Button { model.open(.channelGroup(group.id)) } label: { ChipLabel(title: group.name, icon: "folder") }
+                                .buttonStyle(PressScaleStyle())
                         }
                     }
                     .padding(.horizontal, 16)
                 }
-                .frame(height: 86)
+                .padding(.top, 12)
             }
         }
         .task(id: signedIn) {
@@ -320,14 +315,47 @@ struct AccountPlaylistsScreen: View {
     }
 }
 
-/** The channels followed: on the account when signed in, on the phone otherwise. */
+/** The channels followed (on the account when signed in, on the phone otherwise), under the groups they're sorted into. */
 struct LocalSubscriptionsScreen: View {
     @Environment(\.theme) private var theme
+    @State private var editing: GroupEdit?
+    @State private var deleting: ChannelGroup?
+    /** The channel whose groups are being picked. */
+    @State private var sorting: ChannelItem?
 
     var body: some View {
+        let c = theme.colors
         let model = AppModel.shared
-        let channels = model.account.isSignedIn ? model.account.subscribedChannels : model.library.subscriptions
+        let channels = model.subscriptions
+        let groups = model.library.groups
         List {
+            if !channels.isEmpty || !groups.isEmpty {
+                ListHeading(title: "Groups")
+                ForEach(groups) { group in
+                    GroupRow(group: group)
+                        .listRowBackground(Color.clear)
+                        .swipeActions {
+                            Button { deleting = group } label: { Label("Delete", systemImage: "trash") }.tint(.red)
+                            Button { editing = GroupEdit(group: group) } label: { Label("Edit", systemImage: "pencil") }.tint(c.accent)
+                        }
+                        .contextMenu {
+                            Button { editing = GroupEdit(group: group) } label: { Label("Edit Group", systemImage: "pencil") }
+                            Button(role: .destructive) { deleting = group } label: { Label("Delete Group", systemImage: "trash") }
+                        }
+                }
+                .onMove { model.library.moveGroups(from: $0, to: $1) }
+                Button { editing = GroupEdit() } label: {
+                    Label("New group", systemImage: "plus")
+                        .font(KFont.labelLarge)
+                        .foregroundStyle(c.accent)
+                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+            if !channels.isEmpty { ListHeading(title: "Channels") }
             if channels.isEmpty {
                 EmptyState(icon: "person.2", title: "No channels yet", message: "Tap Subscribe on a channel or video to follow it.")
                     .padding(.top, 60)
@@ -337,6 +365,12 @@ struct LocalSubscriptionsScreen: View {
             ForEach(channels) { channel in
                 ChannelRow(channel: channel)
                     .listRowBackground(Color.clear)
+                    .contextMenu {
+                        Button { sorting = channel } label: { Label("Groups…", systemImage: "folder") }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button { sorting = channel } label: { Label("Groups", systemImage: "folder") }.tint(c.accent)
+                    }
                     .swipeActions {
                         if !model.account.isSignedIn {
                             Button(role: .destructive) { model.library.toggleSubscription(channel) } label: { Label("Unsubscribe", systemImage: "minus.circle") }
@@ -349,5 +383,30 @@ struct LocalSubscriptionsScreen: View {
         .background(theme.colors.background)
         .navigationTitle(model.account.isSignedIn ? "Subscriptions" : "Channels")
         .task { if model.account.isSignedIn { await model.account.loadSubscriptions() } }
+        .sheet(item: $editing) { edit in
+            GroupEditor(group: edit.group).environment(\.theme, theme)
+        }
+        .sheet(item: $sorting) { channel in
+            ChannelGroupsSheet(channel: channel)
+                .environment(\.theme, theme)
+                .presentationDetents([.medium, .large])
+        }
+        .confirmsGroupDeletion($deleting)
+    }
+}
+
+/** A heading that scrolls with a plain list's rows. */
+private struct ListHeading: View {
+    @Environment(\.theme) private var theme
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(KFont.titleLarge)
+            .foregroundStyle(theme.colors.ink)
+            .padding(.top, 8)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .accessibilityAddTraits(.isHeader)
     }
 }

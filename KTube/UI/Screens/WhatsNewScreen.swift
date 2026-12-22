@@ -16,6 +16,23 @@ struct WhatsNewItem: Identifiable {
 @MainActor
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.9.0": [
+            WhatsNewItem(
+                icon: "folder",
+                title: "Channel groups",
+                text: "Sort your subscriptions into groups like Music or Tech, each with its own feed. Tap New group at the top of Subscriptions, give it a name and tick its channels. Your groups are on the You tab too."
+            ),
+            WhatsNewItem(
+                icon: "folder.badge.plus",
+                title: "Add to group",
+                text: "On the page of a channel you subscribe to, Add to group puts it in one or more groups. Hold a group to edit or delete it. Groups stay on this phone."
+            ),
+            WhatsNewItem(
+                icon: "play.square.stack",
+                title: "Subscriptions that don't go empty",
+                text: "Without an account, Subscriptions came up empty whenever YouTube's feed server was down. KTube now looks at the channels' own pages then."
+            ),
+        ],
         "1.8.5": [
             WhatsNewItem(
                 icon: "sun.max",

@@ -60,6 +60,46 @@ enum ScreenshotDriver {
                 model.ui.select(.library)
                 model.ui.push(.subscriptions)
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
+            case "groups":
+                // A channel group's own feed, with the groups over it.
+                model.ui.select(.library)
+                guard let group = await makeGroups() else { note = "no channels found"; break }
+                let asked = Date()
+                do {
+                    let channels = model.channels(in: group)
+                    let entries = try await LocalFeeds.uploads(channels, detailed: true)
+                    note = "group=\(group.name) channels=\(channels.count) videos=\(entries.count) from=\(Set(entries.compactMap(\.video.channelId)).count) lengths=\(entries.filter { $0.video.durationText != nil }.count) shorts=\(entries.filter(\.video.isShort).count) took=\(Int(Date().timeIntervalSince(asked) * 1000))ms"
+                    for entry in entries.prefix(8) { note += "\n\(entry.video.publishedText ?? "-") | \(entry.video.channelName ?? "-") | \(entry.video.title)" }
+                    let light = try await LocalFeeds.uploads(model.subscriptions, days: 60)
+                    note += "\nall, light: videos=\(light.count)"
+                } catch {
+                    note = "error=\(error.localizedDescription)"
+                }
+                model.ui.push(.channelGroup(group.id))
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+            case "groupchannels":
+                // The channels list, with the groups over the channels.
+                model.ui.select(.library)
+                _ = await makeGroups()
+                model.ui.push(.localSubscriptions)
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            case "grouplibrary":
+                model.ui.select(.library)
+                _ = await makeGroups()
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            case "groupedit":
+                let group = await makeGroups()
+                present(GroupEditor(group: group))
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            case "groupchannel":
+                // A channel's page, and the groups it can go in.
+                guard let channel = await makeGroups()?.channels.first else { note = "no channels found"; break }
+                model.open(.channel(channel.id))
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+            case "grouppick":
+                guard let channel = await makeGroups()?.channels.first else { note = "no channels found"; break }
+                present(ChannelGroupsSheet(channel: channel))
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
             case "shorts":
                 model.ui.select(.shorts)
                 note = await waitForShorts(model.shorts)
@@ -202,6 +242,34 @@ enum ScreenshotDriver {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             mark(screen, note)
         }
+    }
+
+    /** Follows a few channels on the phone and sorts them into groups, once. Returns the first group. */
+    private static func makeGroups() async -> ChannelGroup? {
+        let model = AppModel.shared
+        if let group = model.library.groups.first { return group }
+        for (name, queries) in [("Films", ["Blender", "Blender Studio"]), ("Music", ["Kevin MacLeod", "Scott Buckley"]), ("Space", ["NASA", "European Space Agency, ESA"])] {
+            var group = ChannelGroup(name: name)
+            for query in queries {
+                guard let page = try? await model.api.search(query, filter: SearchFilter(kind: .channel)),
+                      let channel = page.items.lazy.compactMap({ item -> ChannelItem? in
+                          if case .channel(let channel) = item { return channel }
+                          return nil
+                      }).first else { continue }
+                if !model.library.isSubscribed(channel.id) { model.library.toggleSubscription(channel) }
+                group.set(channel, true)
+            }
+            if !group.channels.isEmpty { model.library.saveGroup(group) }
+        }
+        return model.library.groups.first
+    }
+
+    /** A sheet's page over everything. */
+    private static func present(_ page: some View) {
+        let host = UIHostingController(rootView: page)
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first?.rootViewController?.present(host, animated: false)
     }
 
     /**

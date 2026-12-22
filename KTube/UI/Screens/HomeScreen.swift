@@ -5,24 +5,100 @@ import UIKit
 /** Feeds made on the phone, for people who don't sign in. */
 @MainActor
 enum LocalFeeds {
-    /** The newest uploads of [channels], from their public feeds, newest first. */
-    static func uploads(_ channels: [ChannelItem], days: Int = 30) async -> [ChannelFeed.Entry] {
-        let api = AppModel.shared.api
-        let cutoff = Date().addingTimeInterval(-Double(days) * 86400)
-        return await withTaskGroup(of: [ChannelFeed.Entry].self) { group in
-            for channel in channels.prefix(80) {
-                group.addTask {
-                    guard let data = try? await api.get(ChannelFeed.url(channelId: channel.id)) else { return [] }
-                    return ChannelFeed.parse(String(decoding: data, as: UTF8.self)).map { entry in
-                        var e = entry
-                        if e.video.channelAvatar == nil { e.video.channelAvatar = channel.avatar }
-                        return e
-                    }
+    /** The channels a feed of all the phone's subscriptions asks at most. */
+    static let most = 80
+    /** Requests under way at once. */
+    private nonisolated static let atOnce = 8
+
+    private struct Kept {
+        var at: Date
+        var detailed: Bool
+        var entries: [ChannelFeed.Entry]
+    }
+
+    /** What channels answered lately, so going from one group to another and back doesn't load them again. */
+    private static var kept: [String: Kept] = [:]
+    private static let keep: TimeInterval = 600
+
+    /** Signed in, channels are asked without the account: no browser opens dozens of them at a time, and it isn't needed. */
+    private static let guest = InnerTube()
+
+    private static func asker() async -> InnerTube {
+        let model = AppModel.shared
+        guard model.account.isSignedIn else { return model.api }
+        await guest.updateRegion(gl: model.settings.settings.region)
+        await guest.setRestrictedMode(model.settings.settings.restrictedMode)
+        return guest
+    }
+
+    /**
+     * The newest uploads of [channels] in one list, newest first, without
+     * Shorts. [detailed] asks for the videos' lengths too, which takes a bigger
+     * request per channel. Unless it's [fresh], a channel's answer from the
+     * last ten minutes will do. A channel that doesn't answer is left out;
+     * throws when none does.
+     */
+    static func uploads(_ channels: [ChannelItem], days: Int? = nil, detailed: Bool = false, fresh: Bool = true) async throws -> [ChannelFeed.Entry] {
+        var all: [ChannelFeed.Entry] = []
+        var asked: [ChannelItem] = []
+        for channel in channels {
+            if !fresh, let had = kept[channel.id], had.detailed || !detailed, Date().timeIntervalSince(had.at) < keep {
+                all += had.entries
+            } else {
+                asked.append(channel)
+            }
+        }
+        let api = await asker()
+        // Once, before the requests that would each do it.
+        if detailed, !asked.isEmpty { await api.bootstrap() }
+        let results = await answers(from: asked, detailed: detailed, api: api)
+        var answered = channels.count - asked.count
+        var failure: Error?
+        for (id, answer) in results {
+            switch answer {
+            case .success(let entries):
+                answered += 1
+                kept[id] = Kept(at: Date(), detailed: detailed, entries: entries)
+                all += entries
+            case .failure(let error):
+                failure = error
+                // What it had before beats nothing.
+                all += kept[id]?.entries ?? []
+            }
+        }
+        if answered == 0, let failure { throw failure }
+        let cutoff = days.map { Date().addingTimeInterval(-Double($0) * 86400) } ?? .distantPast
+        return all.filter { $0.published >= cutoff }.sorted { $0.published > $1.published }
+    }
+
+    private nonisolated static func answers(from channels: [ChannelItem], detailed: Bool, api: InnerTube) async -> [(String, Result<[ChannelFeed.Entry], Error>)] {
+        await withTaskGroup(of: (String, Result<[ChannelFeed.Entry], Error>).self) { group in
+            var waiting = channels.makeIterator()
+            for _ in 0..<atOnce {
+                guard let channel = waiting.next() else { break }
+                group.addTask { await ask(channel, detailed: detailed, api: api) }
+            }
+            var answers: [(String, Result<[ChannelFeed.Entry], Error>)] = []
+            while let answer = await group.next() {
+                answers.append(answer)
+                if let channel = waiting.next() {
+                    group.addTask { await ask(channel, detailed: detailed, api: api) }
                 }
             }
-            var all: [ChannelFeed.Entry] = []
-            for await list in group { all += list }
-            return all.filter { $0.published > cutoff && !$0.video.isShort }.sorted { $0.published > $1.published }
+            return answers
+        }
+    }
+
+    private nonisolated static func ask(_ channel: ChannelItem, detailed: Bool, api: InnerTube) async -> (String, Result<[ChannelFeed.Entry], Error>) {
+        do {
+            let entries = try await api.uploads(channel, detailed: detailed).map { entry in
+                var entry = entry
+                if entry.video.channelAvatar == nil { entry.video.channelAvatar = channel.avatar }
+                return entry
+            }
+            return (channel.id, .success(entries))
+        } catch {
+            return (channel.id, .failure(error))
         }
     }
 
@@ -35,7 +111,7 @@ enum LocalFeeds {
         let history = model.library.history.map(\.video.id)
         let recent = Array(history.prefix(2)) + Array(history.dropFirst(2).prefix(25).shuffled().prefix(6))
         let watched = Set(model.library.history.map(\.video.id))
-        let subscriptions = model.library.subscriptions
+        let subscriptions = Array(model.library.subscriptions.prefix(most))
         async let relatedLists: [[VideoItem]] = withTaskGroup(of: (Int, [VideoItem]).self) { group in
             for (index, id) in recent.enumerated() {
                 group.addTask {
@@ -50,7 +126,7 @@ enum LocalFeeds {
             for await pair in group { lists.append(pair) }
             return lists.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        async let fresh = uploads(subscriptions, days: 14)
+        async let fresh = (try? await uploads(subscriptions, days: 14)) ?? []
         let related = await relatedLists
         let newUploads = await fresh.map(\.video)
         // Each list starts a little further in each time, and the lists take turns in a new order.
@@ -312,128 +388,46 @@ struct HomeScreen: View {
     }
 }
 
+/** A word on a pill, filled when it's the one on show. */
+struct ChipLabel: View {
+    @Environment(\.theme) private var theme
+    var title: String?
+    var icon: String?
+    var on = false
+
+    var body: some View {
+        let c = theme.colors
+        HStack(spacing: 6) {
+            if let icon { Image(systemName: icon).font(.system(size: 13, weight: .bold)) }
+            if let title { Text(title).lineLimit(1) }
+        }
+        .font(KFont.labelLarge)
+        .foregroundStyle(on ? (c.dark ? Color.black : Color.white) : c.ink)
+        .padding(.horizontal, 14)
+        .frame(height: 34)
+        .background(Capsule().fill(on ? c.ink : c.glassStrong))
+        .contentShape(Capsule())
+    }
+}
+
 /** A row of filter chips that scrolls sideways. */
 struct ChipsRow: View {
-    @Environment(\.theme) private var theme
     let chips: [String]
     let selected: String?
     let pick: (String) -> Void
 
     var body: some View {
-        let c = theme.colors
         if !chips.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(chips, id: \.self) { chip in
-                        let on = chip == selected
-                        Button { pick(chip) } label: {
-                            Text(chip)
-                                .font(KFont.labelLarge)
-                                .foregroundStyle(on ? (c.dark ? Color.black : Color.white) : c.ink)
-                                .padding(.horizontal, 14)
-                                .frame(height: 34)
-                                .background(Capsule().fill(on ? c.ink : c.glassStrong))
-                        }
-                        .buttonStyle(PressScaleStyle())
+                        Button { pick(chip) } label: { ChipLabel(title: chip, on: chip == selected) }
+                            .buttonStyle(PressScaleStyle())
                     }
                 }
                 .padding(.horizontal, 16)
             }
             .padding(.bottom, 12)
-        }
-    }
-}
-
-// --------------------------------------------------------- subscriptions --
-
-@MainActor
-@Observable
-final class SubscriptionsModel {
-    let feed = FeedModel(first: { FeedPage() })
-    @ObservationIgnored private var configuredFor: Bool?
-
-    func configure(signedIn: Bool, force: Bool = false) async {
-        guard force || configuredFor != signedIn else { return }
-        configuredFor = signedIn
-        if signedIn {
-            feed.reset { try await AppModel.shared.api.subscriptionsFeed() }
-            feed.more = { try await AppModel.shared.api.browseContinuation($0) }
-        } else {
-            feed.reset {
-                let entries = await LocalFeeds.uploads(AppModel.shared.library.subscriptions, days: 60)
-                return FeedPage(items: entries.prefix(300).map { .video($0.video) })
-            }
-        }
-        await feed.load()
-    }
-}
-
-struct SubscriptionsScreen: View {
-    @Environment(\.theme) private var theme
-    /** Opened from You (a page with a back button) rather than as a tab. */
-    var asPage = false
-    @State private var subs = SubscriptionsModel()
-
-    var body: some View {
-        let model = AppModel.shared
-        let signedIn = model.account.isSignedIn
-        let channels = signedIn ? model.account.subscribedChannels : model.library.subscriptions
-        FeedList(
-            feed: subs.feed,
-            emptyTitle: channels.isEmpty ? "No subscriptions yet" : "No new videos",
-            emptyMessage: channels.isEmpty
-                ? (signedIn ? "Channels you subscribe to on YouTube show up here." : "Subscribe to channels and their new videos show up here. Without signing in, subscriptions stay on this phone.")
-                : "Pull down to check again.",
-            emptyIcon: "play.square.stack"
-        ) {
-            if !asPage {
-                BrandBar {
-                    Button { model.open(.localSubscriptions) } label: {
-                        Text("Channels")
-                            .font(KFont.labelLarge)
-                            .foregroundStyle(theme.colors.accent)
-                    }
-                    AccountButton()
-                }
-            }
-            if !channels.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 14) {
-                        ForEach(channels) { channel in
-                            Button { model.open(.channel(channel.id)) } label: {
-                                VStack(spacing: 5) {
-                                    Avatar(url: channel.avatar, name: channel.title, size: 56)
-                                    Text(channel.title)
-                                        .font(KFont.labelSmall)
-                                        .foregroundStyle(theme.colors.ink2)
-                                        .lineLimit(1)
-                                        .frame(width: 64)
-                                }
-                            }
-                            .buttonStyle(PressScaleStyle())
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .frame(height: 86)
-                .padding(.bottom, 10)
-            }
-        }
-        .background(theme.colors.background)
-        .navigationTitle("Subscriptions")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(asPage ? .visible : .hidden, for: .navigationBar)
-        .toolbar {
-            if asPage {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Channels") { model.open(.localSubscriptions) }
-                }
-            }
-        }
-        .task(id: signedIn) { await subs.configure(signedIn: signedIn) }
-        .onChange(of: model.library.subscriptions.count) { _, _ in
-            guard !signedIn else { return }
-            Task { await subs.configure(signedIn: false, force: true) }
         }
     }
 }

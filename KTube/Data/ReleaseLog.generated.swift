@@ -2,6 +2,82 @@
 
 /** Every released version's notes (Markdown), newest first. */
 let RELEASE_LOG: [(version: String, notes: String)] = [
+    ("1.9.0", ####"""
+Sort your subscriptions into groups like Music or Tech, each with its own feed.
+
+## New
+
+- **Channel groups.** Put the channels you subscribe to into groups, as many as you like, and a channel can be in more than one. Under Subscriptions, the groups are in a row at the top: tap one to see only the new videos of its channels, newest first, or All for everything. Your groups are also on the You tab, one tap away.
+  - **Make one** with **New group** at the top of Subscriptions: give it a name and tick its channels.
+  - **From a channel's page**, tap **Add to group** beside Subscribed.
+  - **Change one**: hold it for Edit and Delete. In Channels, drag groups into the order you want, and swipe a channel to the right to pick its groups.
+  - Groups work with and without a YouTube account. YouTube has no groups of its own, so they stay on this phone. If you unsubscribe from a channel, it leaves the group's feed too. Shorts are left out.
+
+## Better
+
+- **Subscriptions without an account keep working when YouTube's feed server is down**, which happens for hours at a time. KTube then looks at the channels' own pages instead of showing nothing, and if it can't reach YouTube at all, it says so.
+
+## Install
+
+Download **KTube.ipa** below and install it with Sideloadly (Windows, Mac), AltStore or SideStore. Step by step: https://github.com/evropiani/KTube/blob/main/docs/INSTALL.md
+
+KTube takes two App IDs (the app and its share button). In Sideloadly, leave "Remove app extensions" off.
+"""####),
+    ("1.8.5", ####"""
+Brightness and volume by swiping in landscape full screen, and Home keeps its place after full screen.
+
+## New
+
+- **Brightness and volume.** In landscape full screen, swipe up or down on the left side of the video to change the brightness, and on the right side to change the volume. A small bar shows the level, and the volume buttons show it there too. Your own brightness comes back when you leave full screen or KTube. Swiping down in the middle of the video still leaves full screen. Shorts and upright full screen stay as they were.
+
+## Fixed
+
+- **Home after full screen.** Opening a video from further down Home, watching it in landscape full screen and then going back left Home showing its top. Now it stays where you were.
+
+## Install
+
+Download **KTube.ipa** below and install it with Sideloadly (Windows, Mac), AltStore or SideStore. Step by step: https://github.com/evropiani/KTube/blob/main/docs/INSTALL.md
+
+KTube takes two App IDs (the app and its share button). In Sideloadly, leave "Remove app extensions" off.
+"""####),
+    ("1.8.3", ####"""
+Jumping far ahead in a video carries on at the jump, and a playback log to send when something still doesn't play.
+
+## Fixed
+
+- **Jumps that went back.** Jumping far ahead, past what had loaded, could spin and then carry on where the video was before. Now the bar stays at the jump, and if nothing comes in for a few seconds KTube opens the video again right there, with fresh links from YouTube. It never goes back to where it was.
+- **Shorts after a jump.** A Short that stops loading after a jump opens again at the jump.
+
+## New
+
+- **Playback log** in Settings → About KTube. It lists what playback did lately: which way each video and Short was opened, how long it took to start, jumps, and what failed. Copy it and send it when something doesn't play. It holds no addresses and nothing about your account.
+
+## Install
+
+Download **KTube.ipa** below and install it with Sideloadly (Windows, Mac), AltStore or SideStore. Step by step: https://github.com/evropiani/KTube/blob/main/docs/INSTALL.md
+
+KTube takes two App IDs (the app and its share button). In Sideloadly, leave "Remove app extensions" off.
+"""####),
+    ("1.8.2", ####"""
+Shorts and videos load more reliably and jump around faster.
+
+## Fixed
+
+- **Shorts that only spun.** Some Shorts never started and the spinner kept turning. KTube now plays videos and Shorts from YouTube's plain video files, through a playlist it makes on the phone, and uses YouTube's own stream only when that doesn't work. If a Short still isn't loading after a few seconds, KTube opens it another way, and if nothing works it says so, with a Try Again button, instead of spinning for ever.
+- **Jumping ahead in a video.** Skipping to, say, minute 10 now fetches exactly that part of the video. If the video still doesn't go on after a jump, KTube opens it again from there, a size smaller if the connection is slow.
+- **Faster Shorts.** The Short on screen loads first, with the connection to itself. The ones before and after it load once it plays.
+
+## Changed
+
+- Videos play in up to 1080p this way. Pick 1440p or 4K in the quality menu and KTube switches to YouTube's own stream for those sizes.
+- AirPlay keeps using YouTube's own stream.
+
+## Install
+
+Download **KTube.ipa** below and install it with Sideloadly (Windows, Mac), AltStore or SideStore. Step by step: https://github.com/evropiani/KTube/blob/main/docs/INSTALL.md
+
+KTube takes two App IDs (the app and its share button). In Sideloadly, leave "Remove app extensions" off.
+"""####),
     ("1.8.1", ####"""
 Pulling down for full screen keeps the phone upright.
 

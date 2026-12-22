@@ -136,9 +136,10 @@ private struct ChannelHeader: View {
                     .onTapGesture { withAnimation(theme.ease) { expanded.toggle() } }
                     .padding(.horizontal, 16)
             }
-            HStack {
+            HStack(spacing: 8) {
                 SubscribeButton(channel: channel)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ChannelGroupsButton(channel: channel)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
         }

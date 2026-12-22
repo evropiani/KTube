@@ -56,6 +56,33 @@ public enum Format {
         return "just now"
     }
 
+    /**
+     * About when "3 days ago", "Streamed 2 weeks ago" or "5h ago" was: the
+     * middle of what it can mean (three to four days). nil for anything else.
+     */
+    public static func parseAgo(_ text: String, now: Date = Date()) -> Date? {
+        let lower = text.lowercased()
+        guard let range = lower.range(of: #"\d+\s*[a-z]+\s+ago"#, options: .regularExpression) else { return nil }
+        let phrase = lower[range]
+        guard let n = Double(phrase.prefix { $0.isNumber }) else { return nil }
+        let unit = phrase.drop { $0.isNumber || $0.isWhitespace }
+        let size: Double
+        if unit.hasPrefix("mo") {
+            size = 30 * 86400
+        } else {
+            switch unit.first {
+            case "s": size = 1
+            case "m": size = 60
+            case "h": size = 3600
+            case "d": size = 86400
+            case "w": size = 7 * 86400
+            case "y": size = 365 * 86400
+            default: return nil
+            }
+        }
+        return now.addingTimeInterval(-(n + 0.5) * size)
+    }
+
     /** Bytes as "12.3 MB". */
     public static func bytes(_ n: Int64) -> String {
         let value = Double(n)

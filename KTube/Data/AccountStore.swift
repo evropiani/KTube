@@ -24,6 +24,8 @@ final class AccountStore {
     /** Channels the account subscribes to, to show Subscribe buttons right. */
     var subscribedIds: Set<String> = []
     private(set) var subscribedChannels: [ChannelItem] = []
+    /** Whether YouTube has said what the account subscribes to yet. */
+    private(set) var subscriptionsLoaded = false
 
     private unowned let model: AppModel
     private static let keychainKey = "youtube-session"
@@ -123,6 +125,15 @@ final class AccountStore {
         guard isSignedIn, let channels = try? await model.api.subscribedChannels() else { return }
         subscribedChannels = channels
         subscribedIds = Set(channels.map(\.id))
+        subscriptionsLoaded = true
+    }
+
+    /** Subscribed to in KTube just now: listed without asking YouTube again. */
+    func noteSubscribed(_ channel: ChannelItem) {
+        subscribedIds.insert(channel.id)
+        guard subscriptionsLoaded, !subscribedChannels.contains(where: { $0.id == channel.id }) else { return }
+        subscribedChannels.append(channel)
+        subscribedChannels.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
     func signOut(quietly: Bool = false) async {
@@ -132,6 +143,7 @@ final class AccountStore {
         info = nil
         subscribedIds = []
         subscribedChannels = []
+        subscriptionsLoaded = false
         await model.api.setSession(WebSession(gl: model.settings.settings.region))
         // Forget Google's cookies in the web view too.
         let store = WKWebsiteDataStore.default()
