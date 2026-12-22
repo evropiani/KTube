@@ -248,14 +248,15 @@ enum ScreenshotDriver {
     private static func makeGroups() async -> ChannelGroup? {
         let model = AppModel.shared
         if let group = model.library.groups.first { return group }
-        for (name, queries) in [("Films", ["Blender", "Blender Studio"]), ("Music", ["Kevin MacLeod", "Scott Buckley"]), ("Space", ["NASA", "European Space Agency, ESA"])] {
+        for (name, queries) in [("Films", ["@BlenderOfficial", "@BlenderStudio"]), ("Music", ["Kevin MacLeod", "Scott Buckley"]), ("Space", ["@NASA", "@EuropeanSpaceAgency"])] {
             var group = ChannelGroup(name: name)
             for query in queries {
-                guard let page = try? await model.api.search(query, filter: SearchFilter(kind: .channel)),
-                      let channel = page.items.lazy.compactMap({ item -> ChannelItem? in
-                          if case .channel(let channel) = item { return channel }
-                          return nil
-                      }).first else { continue }
+                let found = try? await model.api.search(query, filter: SearchFilter(kind: .channel)).items.compactMap { item -> ChannelItem? in
+                    if case .channel(let channel) = item { return channel }
+                    return nil
+                }
+                // By its handle: other channels go by the same name.
+                guard let channel = found?.first(where: { $0.handle == query }) ?? found?.first else { continue }
                 if !model.library.isSubscribed(channel.id) { model.library.toggleSubscription(channel) }
                 group.set(channel, true)
             }
