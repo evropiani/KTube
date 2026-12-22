@@ -13,7 +13,8 @@ import UIKit
 @MainActor
 enum ScreenshotDriver {
     // A video GitHub's runners may still play: YouTube bot-checks most videos from their addresses.
-    static let testVideo = VideoItem(id: "dQw4w9WgXcQ", title: "")
+    // For the published screenshots, KTUBE_VIDEO_QUERY finds a freely licensed one instead.
+    static var testVideo = VideoItem(id: "dQw4w9WgXcQ", title: "")
 
     /** "homescrollold": the pages turn with landscape full screen as before 1.8.5, to compare. */
     static var keepOff = false
@@ -35,6 +36,13 @@ enum ScreenshotDriver {
             let look: ThemeMode = env["KTUBE_LOOK"] == "light" ? .light : .dark
             if model.settings.settings.theme != look { model.settings.update { $0.theme = look } }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if let query = env["KTUBE_VIDEO_QUERY"], !query.isEmpty, let page = try? await model.api.search(query),
+               let video = page.items.lazy.compactMap({ item -> VideoItem? in
+                   if case .video(let video) = item, !video.isLive { return video }
+                   return nil
+               }).first {
+                testVideo = video
+            }
             var note = "ok"
             switch screen {
             case "home":
@@ -42,7 +50,7 @@ enum ScreenshotDriver {
                 note = await probe()
             case "search":
                 model.ui.select(.search)
-                model.submitSearch("lofi hip hop")
+                model.submitSearch(env["KTUBE_SEARCH"] ?? "lofi hip hop")
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
             case "whatsnew":
@@ -97,7 +105,7 @@ enum ScreenshotDriver {
                 model.ui.push(.settings)
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             case "channel":
-                model.open(.channel("UCSMOQeBJ2RAnuFungnQOxLg"))
+                model.open(.channel(env["KTUBE_CHANNEL"] ?? testVideo.channelId ?? "UCSMOQeBJ2RAnuFungnQOxLg"))
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
             case "livechat":
                 // A live stream with its chat under it. The stream may not play from

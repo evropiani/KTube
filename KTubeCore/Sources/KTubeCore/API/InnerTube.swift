@@ -374,12 +374,12 @@ public actor InnerTube {
         if let playlistId { body["playlistId"] = playlistId }
         if let index { body["playlistIndex"] = index }
         let json = try await post("next", body)
-        return WatchParser.parse(json, videoId: videoId)
+        return ScreenshotContent.filter(WatchParser.parse(json, videoId: videoId))
     }
 
     public func nextContinuation(_ token: String) async throws -> FeedPage {
         let json = try await post("next", ["continuation": token])
-        return ItemExtractor.extract(json["onResponseReceivedEndpoints"])
+        return ScreenshotContent.filter(ItemExtractor.extract(json["onResponseReceivedEndpoints"]))
     }
 
     public func comments(_ token: String) async throws -> CommentsPage {
@@ -397,11 +397,12 @@ public actor InnerTube {
 
     public func browseContinuation(_ token: String) async throws -> FeedPage {
         let json = try await post("browse", ["continuation": token])
-        return ItemExtractor.extract(json["onResponseReceivedActions"].exists ? json["onResponseReceivedActions"] : json)
+        return ScreenshotContent.filter(ItemExtractor.extract(json["onResponseReceivedActions"].exists ? json["onResponseReceivedActions"] : json))
     }
 
     /** The home feed: YouTube's recommendations when signed in. */
     public func home() async throws -> (page: FeedPage, chips: [(title: String, token: String?)]) {
+        if let query = ScreenshotContent.homeQuery { return (try await search(query), []) }
         let json = try await browse("FEwhat_to_watch")
         return (ItemExtractor.extract(json["contents"]), ItemExtractor.chips(json))
     }
@@ -463,12 +464,12 @@ public actor InnerTube {
         var body: [String: Any] = ["query": query]
         if let params = filter.params { body["params"] = params }
         let json = try await post("search", body)
-        return ItemExtractor.extract(json["contents"])
+        return ScreenshotContent.filter(ItemExtractor.extract(json["contents"]))
     }
 
     public func searchContinuation(_ token: String) async throws -> FeedPage {
         let json = try await post("search", ["continuation": token])
-        return ItemExtractor.extract(json["onResponseReceivedCommands"])
+        return ScreenshotContent.filter(ItemExtractor.extract(json["onResponseReceivedCommands"]))
     }
 
     /** What YouTube suggests as you type. */
