@@ -145,11 +145,45 @@ final class DownloadManager {
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.takeBack() }
         }
+        if !UserDefaults.standard.bool(forKey: Self.lengthsMended) { Task { await mendLengths() } }
     }
 
     private func saveIndex() {
         guard let data = try? JSONEncoder().encode(records) else { return }
         try? data.write(to: Self.index, options: .atomic)
+    }
+
+    private static let lengthsMended = "downloads.lengthsMended"
+
+    /**
+     * Before 1.9.1, downloads came out twice as long as they are, with
+     * nothing in the second half (see MP4Header). Those are cut to their
+     * length once, without being downloaded again.
+     */
+    func mendLengths() async {
+        var allDone = true
+        for record in records where record.kind != .clip && record.duration > 0 {
+            let file = fileURL(record)
+            guard let reported = try? await AVURLAsset(url: file).load(.duration).seconds else { continue }
+            let length = MP4Header.length(reported: reported, known: record.duration)
+            guard length < reported else { continue }
+            let mended = Self.unfinished.appendingPathComponent("mended-\(UUID().uuidString)").appendingPathExtension(file.pathExtension)
+            do {
+                let asset = AVURLAsset(url: file)
+                try await MediaMerger.export(asset, to: mended, fileType: record.kind == .audio ? .m4a : .mp4, preset: AVAssetExportPresetPassthrough, seconds: length)
+                // Not while it plays, nor once it's deleted.
+                guard model.player.video?.id != record.video.id, let index = records.firstIndex(of: record) else {
+                    throw CancellationError()
+                }
+                _ = try FileManager.default.replaceItemAt(file, withItemAt: mended)
+                records[index].bytes = PartFile.size(file)
+                saveIndex()
+            } catch {
+                try? FileManager.default.removeItem(at: mended)
+                allDone = false
+            }
+        }
+        if allDone { UserDefaults.standard.set(true, forKey: Self.lengthsMended) }
     }
 
     // --------------------------------------------------------- unfinished --
@@ -397,6 +431,8 @@ final class DownloadManager {
         try Task.checkCancellation()
 
         update(run) { $0.state = .merging }
+        // Else they'd come out twice as long as they are.
+        for file in files { MP4Header.fix(fileAt: file) }
         let output = Self.folder.appendingPathComponent(job.kind == .audio ? "\(base) [\(video.id)].m4a" : "\(base) [\(video.id)] \(height ?? 0)p.mp4")
         try? fm.removeItem(at: output)
         let before = leave
@@ -404,7 +440,7 @@ final class DownloadManager {
             if job.kind == .audio {
                 try await MediaMerger.remux(audio: files[0], to: output, fileType: .m4a)
             } else {
-                try await MediaMerger.merge(video: files[0], audio: files.count > 1 ? files[1] : nil, to: output)
+                try await MediaMerger.merge(video: files[0], audio: files.count > 1 ? files[1] : nil, to: output, length: stream.duration)
             }
         } catch {
             try? fm.removeItem(at: output)
@@ -621,7 +657,8 @@ final class DownloadManager {
 
 /** Puts a video file and an audio file into one MP4, and trims clips, on the phone. */
 enum MediaMerger {
-    static func merge(video: URL, audio: URL?, to output: URL, range: CMTimeRange? = nil, reencode: Bool = false, assetOptions: [String: Any]? = nil) async throws {
+    /** [length] is how long the video is, as YouTube says, in case AVFoundation counts it twice (see MP4Header). */
+    static func merge(video: URL, audio: URL?, to output: URL, range: CMTimeRange? = nil, reencode: Bool = false, assetOptions: [String: Any]? = nil, length: Double = 0) async throws {
         let composition = AVMutableComposition()
         let videoAsset = AVURLAsset(url: video, options: assetOptions)
         let videoTracks = try await videoAsset.loadTracks(withMediaType: .video)
@@ -639,6 +676,8 @@ enum MediaMerger {
         } else {
             sourceAudio = try await videoAsset.loadTracks(withMediaType: .audio).first
         }
+        let real = MP4Header.length(reported: full.duration.seconds, known: length)
+        if real < full.duration.seconds { full.duration = CMTime(seconds: real, preferredTimescale: 90_000) }
         let span = range.map { $0.intersection(full) } ?? full
         guard let videoTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw DownloadError.merge("no track")
@@ -662,11 +701,12 @@ enum MediaMerger {
         }
     }
 
-    static func export(_ asset: AVAsset, to output: URL, fileType: AVFileType, preset: String) async throws {
+    static func export(_ asset: AVAsset, to output: URL, fileType: AVFileType, preset: String, seconds: Double? = nil) async throws {
         guard let session = AVAssetExportSession(asset: asset, presetName: preset) else {
             throw DownloadError.merge("this phone can't write that file")
         }
         session.shouldOptimizeForNetworkUse = true
+        if let seconds { session.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: seconds, preferredTimescale: 90_000)) }
         if #available(iOS 18.0, *) {
             try await session.export(to: output, as: fileType)
         } else {

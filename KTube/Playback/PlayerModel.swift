@@ -372,7 +372,9 @@ final class PlayerModel {
             async let audioTracks = audioAsset.loadTracks(withMediaType: .audio)
             async let videoDuration = videoAsset.load(.duration)
             guard let sourceVideo = try await videoTracks.first, let sourceAudio = try await audioTracks.first else { return nil }
-            let range = CMTimeRange(start: .zero, duration: try await videoDuration)
+            // AVFoundation counts YouTube's files twice.
+            let length = MP4Header.length(reported: try await videoDuration.seconds, known: info.duration)
+            let range = CMTimeRange(start: .zero, duration: CMTime(seconds: length, preferredTimescale: 90_000))
             let v = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
             let a = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             try v?.insertTimeRange(range, of: sourceVideo, at: .zero)

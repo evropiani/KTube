@@ -106,7 +106,8 @@ final class ClipExporter {
                 to: output,
                 range: timeRange,
                 reencode: true,
-                assetOptions: options
+                assetOptions: options,
+                length: info.duration
             )
             return output
         } catch {
@@ -129,7 +130,8 @@ final class ClipExporter {
                 }
                 audioFile = file
             }
-            try await MediaMerger.merge(video: videoFile, audio: audioFile, to: output, range: timeRange, reencode: true)
+            for file in [videoFile, audioFile].compactMap({ $0 }) { MP4Header.fix(fileAt: file) }
+            try await MediaMerger.merge(video: videoFile, audio: audioFile, to: output, range: timeRange, reencode: true, length: info.duration)
             return output
         }
     }

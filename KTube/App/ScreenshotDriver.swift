@@ -144,11 +144,13 @@ enum ScreenshotDriver {
                 model.ui.select(.downloads)
                 note = await downloadRun()
             case "downloadcut":
-                // Closed by the script as soon as some of it is there; "downloadresume" comes next.
+                // KTube is gone as soon as some of it is there; "downloadresume" comes next.
                 model.ui.select(.downloads)
                 clearDownloads()
                 model.downloads.download(testVideo, kind: .video, height: 1080)
-                note = await waitForDownload(seconds: 60) { $0.progress > 0 } + " then closed"
+                note = await waitForDownload(seconds: 60) { $0.progress > 0 } + ", then closed"
+                mark(screen, note)
+                kill(getpid(), SIGKILL)
             case "downloadresume":
                 model.ui.select(.downloads)
                 note = "after a restart: \(percent(model.downloads.activeDownload(testVideo.id)?.progress)) at the start, "
@@ -326,7 +328,31 @@ enum ScreenshotDriver {
         note += ", back at " + (await waitForDownload(seconds: 15) { _ in Date().timeIntervalSince(away) > 10 })
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         note += ", " + (await waitForDownload(seconds: 60) { _ in false })
-        return note + " " + (await checkDownload())
+        note += " " + (await checkDownload())
+        return note + "\nas before 1.9.1: " + (await mendRun())
+    }
+
+    /** The downloaded file made as versions before 1.9.1 did, twice as long as it is, and then mended. */
+    private static func mendRun() async -> String {
+        let model = AppModel.shared
+        guard let record = model.downloads.localVideo(testVideo.id), let stream = try? await model.api.player(testVideo.id) else { return "nothing to try it on" }
+        let pair = stream.downloadPair(maxHeight: 360)
+        guard let picture = pair.video, let sound = pair.audio else { return "no files" }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        do {
+            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+            let (video, audio) = (temp.appendingPathComponent("video.mp4"), temp.appendingPathComponent("audio.m4a"))
+            try await DownloadManager.fetch(picture, to: video, userAgent: stream.client.userAgent) { _ in }
+            try await DownloadManager.fetch(sound, to: audio, userAgent: stream.client.userAgent) { _ in }
+            try FileManager.default.removeItem(at: model.downloads.fileURL(record))
+            try await MediaMerger.merge(video: video, audio: audio, to: model.downloads.fileURL(record))
+            let before = await checkDownload()
+            await model.downloads.mendLengths()
+            return before + "\nmended: " + (await checkDownload())
+        } catch {
+            return "\(error)"
+        }
     }
 
     /** A sheet's page over everything. */

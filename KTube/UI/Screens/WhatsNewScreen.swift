@@ -35,7 +35,7 @@ enum WhatsNew {
             WhatsNewItem(
                 icon: "wrench.and.screwdriver",
                 title: "Many fixes",
-                text: "A playlist goes on after Play Next, a paused video stays paused after a call, lists can be loaded again after a bad connection, clips play when you tap them, and more."
+                text: "Downloaded videos no longer show twice their length, a playlist goes on after Play Next, a paused video stays paused after a call, lists can be loaded again after a bad connection, clips play when you tap them, and more."
             ),
         ],
         "1.9.0": [
