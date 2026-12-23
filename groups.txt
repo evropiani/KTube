@@ -1,0 +1,10 @@
+group=Films channels=2 videos=60 from=2 lengths=60 shorts=0 took=284ms
+1 day ago | Blender Studio | Western Heavy Metal - Blender Studio Log 34
+13 days ago | Blender Studio | Bowie Unleashed: Blender Clay Pencil Animation Breakdown
+2 weeks ago | Blender Studio and Blender | Bowie Unleashed: Clay Pencil Showcase
+4 weeks ago | Blender Studio | Training Galore & DOGWALK XR - Blender Studio Log 33
+1 month ago | Blender | What's New in Blender 5.3! Official Overview
+1 month ago | Blender | Making of: The Blender Open Movies Exhibition
+1 month ago | Blender | Blender Education Community Meeting — BCON26
+2 months ago | Blender | Blender Conference 2026 Recap
+all, light: videos=46

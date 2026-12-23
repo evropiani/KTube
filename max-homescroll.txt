@@ -1,0 +1,1 @@
+keep=true before=2400 landscape=528 window=956x440 list=502x860 after=2400 content=10295->11478 same-list=true kept=true

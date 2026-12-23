@@ -1,0 +1,173 @@
+playing=true time=5 duration=213 aspect=1.78 hls=true rewritten=false files=false loader=false size=1920x1080 bitrate=0k client=VISIONOS formats=27 related=30 comments=true sponsor=0 endscreen=4 heatmap=100 ambient=2 controls=faded error=-
+KTube 1.9.1 (1), arm64, iOS 26.2, Wi-Fi, quality Auto, on mobile data 720p
+speed lately: Wi-Fi 72.1 Mbit/s, mobile data speed not measured yet
+04:49:50.4 ▶ dQw4w9WgXcQ 
+04:49:51.0 dQw4w9WgXcQ: YouTube answered as VISIONOS in 597 ms; files yes, HLS yes
+04:49:51.0 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 720p (Wi-Fi lately: speed not measured yet)
+04:49:51.6 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 455 ms
+04:49:52.1 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 987 ms
+04:49:52.5 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 153 ms
+04:49:53.1 dQw4w9WgXcQ: showing 360p at 0:00 (speed not measured yet, 0.0 s loaded ahead)
+04:49:53.2 dQw4w9WgXcQ: playing after 2792 ms
+04:49:55.2 dQw4w9WgXcQ: up to 720p at 0:01 (59.2 Mbit/s, 59.9 s loaded ahead)
+04:50:12.7 ▶ dQw4w9WgXcQ 
+04:50:13.2 dQw4w9WgXcQ: YouTube answered as VISIONOS in 291 ms; files yes, HLS yes
+04:50:13.2 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 32.8 Mbit/s)
+04:50:13.7 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 395 ms
+04:50:13.9 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 640 ms
+04:50:13.9 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 314 ms
+04:50:15.5 dQw4w9WgXcQ: showing 360p at 0:00 (21.8 Mbit/s, 0.0 s loaded ahead)
+04:50:15.6 dQw4w9WgXcQ: playing after 2971 ms
+04:50:15.8 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 81 ms
+04:50:17.2 dQw4w9WgXcQ: up to 1080p at 0:01 (29.7 Mbit/s, 15.8 s loaded ahead)
+04:50:32.6 ▶ dQw4w9WgXcQ 
+04:50:33.2 dQw4w9WgXcQ: YouTube answered as VISIONOS in 401 ms; files yes, HLS yes
+04:50:33.2 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 43.3 Mbit/s)
+04:50:33.6 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 412 ms
+04:50:33.7 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 47 ms
+04:50:34.2 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 990 ms
+04:50:35.1 dQw4w9WgXcQ: showing 360p at 0:00 (speed not measured yet, 24.5 s loaded ahead)
+04:50:35.1 dQw4w9WgXcQ: playing after 2552 ms
+04:50:35.4 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 48 ms
+04:50:36.4 dQw4w9WgXcQ: up to 720p at 0:01 (78.3 Mbit/s, 60.5 s loaded ahead)
+04:50:54.5 ▶ dQw4w9WgXcQ 
+04:50:55.2 dQw4w9WgXcQ: YouTube answered as VISIONOS in 716 ms; files yes, HLS yes
+04:50:55.2 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 48.0 Mbit/s)
+04:50:55.7 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 424 ms
+04:50:55.7 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 46 ms
+04:50:55.9 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 632 ms
+04:50:57.9 dQw4w9WgXcQ: showing 360p at 0:11 (15.6 Mbit/s, 0.0 s loaded ahead)
+04:50:57.9 dQw4w9WgXcQ: playing after 3337 ms
+04:50:58.5 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 54 ms
+04:50:58.5 dQw4w9WgXcQ: jump from 0:11 to 3:00, outside the loaded part
+04:50:59.5 dQw4w9WgXcQ: up to 720p at 3:00 (42.4 Mbit/s, 0.0 s loaded ahead)
+04:50:59.5 dQw4w9WgXcQ: playing at 3:00 1009 ms after the jump
+04:51:10.6 ▶ dQw4w9WgXcQ 
+04:51:11.1 dQw4w9WgXcQ: YouTube answered as VISIONOS in 297 ms; files yes, HLS yes
+04:51:11.1 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 31.8 Mbit/s)
+04:51:11.3 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 237 ms
+04:51:11.4 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 60 ms
+04:51:11.5 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 417 ms
+04:51:12.3 dQw4w9WgXcQ: showing 360p at 3:00 (55.7 Mbit/s, 0.0 s loaded ahead)
+04:51:12.4 dQw4w9WgXcQ: playing after 1777 ms
+04:51:22.0 ▶ dQw4w9WgXcQ 
+04:51:22.6 dQw4w9WgXcQ: YouTube answered as VISIONOS in 352 ms; files yes, HLS yes
+04:51:22.6 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 37.8 Mbit/s)
+04:51:22.8 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 241 ms
+04:51:23.4 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 811 ms
+04:51:23.4 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 650 ms
+04:51:24.4 dQw4w9WgXcQ: showing 360p at 3:01 (speed not measured yet, 0.0 s loaded ahead)
+04:51:24.4 dQw4w9WgXcQ: playing after 2413 ms
+04:51:28.8 dQw4w9WgXcQ: jump from 3:05 to 0:30, outside the loaded part
+04:51:29.4 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 49 ms
+04:51:40.1 ▶ dQw4w9WgXcQ 
+04:51:40.4 dQw4w9WgXcQ: YouTube answered as VISIONOS in 310 ms; files yes, HLS yes
+04:51:40.4 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 38.0 Mbit/s)
+04:51:41.3 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 882 ms
+04:51:41.7 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 1272 ms
+04:51:41.7 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 515 ms
+04:51:42.6 dQw4w9WgXcQ: showing 360p at 0:24 (73.0 Mbit/s, 0.0 s loaded ahead)
+04:51:42.7 dQw4w9WgXcQ: playing after 2591 ms
+04:51:43.0 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 44 ms
+04:51:44.5 dQw4w9WgXcQ: up to 720p at 0:31 (72.2 Mbit/s, 64.5 s loaded ahead)
+04:51:55.7 ▶ dQw4w9WgXcQ 
+04:51:56.1 dQw4w9WgXcQ: YouTube answered as VISIONOS in 393 ms; files yes, HLS yes
+04:51:56.1 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 46.8 Mbit/s)
+04:51:56.8 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 635 ms
+04:51:56.9 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 792 ms
+04:51:56.9 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 189 ms
+04:51:58.6 dQw4w9WgXcQ: showing 360p at 0:30 (speed not measured yet, 1.6 s loaded ahead)
+04:51:58.6 dQw4w9WgXcQ: playing after 2896 ms
+04:51:59.0 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 45 ms
+04:52:00.5 dQw4w9WgXcQ: up to 720p at 0:31 (87.1 Mbit/s, 35.0 s loaded ahead)
+04:52:04.1 dQw4w9WgXcQ: up to 1080p at 0:35 (152.6 Mbit/s, 60.9 s loaded ahead)
+04:52:11.8 ▶ dQw4w9WgXcQ 
+04:52:12.6 dQw4w9WgXcQ: YouTube answered as VISIONOS in 573 ms; files yes, HLS yes
+04:52:12.6 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 56.9 Mbit/s)
+04:52:13.0 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 412 ms
+04:52:13.1 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 226 ms
+04:52:13.1 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 548 ms
+04:52:14.3 dQw4w9WgXcQ: showing 360p at 0:30 (speed not measured yet, 6.2 s loaded ahead)
+04:52:14.3 dQw4w9WgXcQ: playing after 2452 ms
+04:52:14.8 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 50 ms
+04:52:16.1 dQw4w9WgXcQ: up to 720p at 0:31 (62.0 Mbit/s, 30.1 s loaded ahead)
+04:52:24.6 ▶ dQw4w9WgXcQ 
+04:52:25.0 dQw4w9WgXcQ: YouTube answered as VISIONOS in 224 ms; files yes, HLS yes
+04:52:25.0 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 64.9 Mbit/s)
+04:52:25.2 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 211 ms
+04:52:25.7 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 491 ms
+04:52:25.7 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 706 ms
+04:52:26.8 dQw4w9WgXcQ: showing 360p at 0:30 (speed not measured yet, 0.0 s loaded ahead)
+04:52:26.9 dQw4w9WgXcQ: playing after 2291 ms
+04:52:27.2 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 45 ms
+04:52:28.9 dQw4w9WgXcQ: up to 720p at 0:31 (81.0 Mbit/s, 59.3 s loaded ahead)
+04:52:38.3 ▶ dQw4w9WgXcQ 
+04:52:38.5 dQw4w9WgXcQ: YouTube answered as VISIONOS in 251 ms; files yes, HLS yes
+04:52:38.5 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 59.6 Mbit/s)
+04:52:38.7 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 231 ms
+04:52:39.0 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 487 ms
+04:52:39.0 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 274 ms
+04:52:40.0 dQw4w9WgXcQ: showing 360p at 0:24 (38.2 Mbit/s, 0.0 s loaded ahead)
+04:52:40.2 dQw4w9WgXcQ: playing after 1905 ms
+04:52:40.2 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 49 ms
+04:52:42.0 dQw4w9WgXcQ: up to 720p at 0:31 (84.7 Mbit/s, 64.5 s loaded ahead)
+04:52:58.8 ▶ rBDtR1zyvAA LIVE: Trump meets Israeli PM, Clint East
+04:52:59.6 rBDtR1zyvAA: YouTube is checking whether this network is a bot; asking again in 2 s
+04:53:02.1 rBDtR1zyvAA: YouTube is checking whether this network is a bot; asking again in 5 s
+04:53:08.1 rBDtR1zyvAA: YouTube is checking whether this network is a bot; asking again in 10 s
+04:53:19.0 rBDtR1zyvAA: can't play: YouTube wants to make sure this network isn't a bot. Try again in a moment, or switch between Wi-Fi and mobile data.
+04:53:31.8 ▶ dQw4w9WgXcQ 
+04:53:32.4 dQw4w9WgXcQ: YouTube answered as VISIONOS in 342 ms; files yes, HLS yes
+04:53:32.4 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 57.7 Mbit/s)
+04:53:33.2 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 717 ms
+04:53:33.5 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 67 ms
+04:53:33.6 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 1134 ms
+04:53:35.1 dQw4w9WgXcQ: showing 360p at 0:40 (speed not measured yet, 2.3 s loaded ahead)
+04:53:35.1 dQw4w9WgXcQ: playing after 3262 ms
+04:53:35.7 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 43 ms
+04:53:37.8 dQw4w9WgXcQ: up to 720p at 0:42 (52.0 Mbit/s, 65.7 s loaded ahead)
+04:53:57.6 ▶ dQw4w9WgXcQ 
+04:53:57.9 dQw4w9WgXcQ: YouTube answered as VISIONOS in 268 ms; files yes, HLS yes
+04:53:57.9 dQw4w9WgXcQ: plays from the files through KTube's loader, starting at 1080p (Wi-Fi lately: 42.3 Mbit/s)
+04:53:58.1 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 231 ms
+04:53:58.4 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 499 ms
+04:53:58.4 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 364 ms
+04:53:59.6 dQw4w9WgXcQ: showing 360p at 0:36 (speed not measured yet, 0.0 s loaded ahead)
+04:53:59.6 dQw4w9WgXcQ: playing after 2008 ms
+04:54:00.3 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 45 ms
+04:54:02.2 dQw4w9WgXcQ: up to 720p at 0:42 (81.7 Mbit/s, 65.8 s loaded ahead)
+04:54:54.3 ▶ dQw4w9WgXcQ 
+04:54:55.2 dQw4w9WgXcQ: playing after 867 ms
+04:55:16.2 dfABUFAHw_E: YouTube is checking whether this network is a bot; asking again in 2 s
+04:55:16.2 5pGwjuVbrEY: YouTube is checking whether this network is a bot; asking again in 2 s
+04:55:16.2 8AOBrZroClQ: YouTube is checking whether this network is a bot; asking again in 2 s
+04:55:16.2 Y7sn2_q5WLI: YouTube is checking whether this network is a bot; asking again in 2 s
+04:55:19.2 dfABUFAHw_E: YouTube is checking whether this network is a bot; asking again in 5 s
+04:55:19.2 5pGwjuVbrEY: YouTube is checking whether this network is a bot; asking again in 5 s
+04:55:19.3 Y7sn2_q5WLI: YouTube is checking whether this network is a bot; asking again in 5 s
+04:55:19.3 8AOBrZroClQ: YouTube is checking whether this network is a bot; asking again in 5 s
+04:55:25.0 Y7sn2_q5WLI: YouTube is checking whether this network is a bot; asking again in 10 s
+04:55:48.1 gsn2CMMgoeI: YouTube is checking whether this network is a bot; asking again in 2 s
+04:55:48.1 S1ApTxhS0i4: YouTube is checking whether this network is a bot; asking again in 2 s
+04:55:48.1 Wr_xx70qA0Q: YouTube is checking whether this network is a bot; asking again in 2 s
+04:55:48.1 FfSPOa82z8w: YouTube is checking whether this network is a bot; asking again in 2 s
+04:55:51.1 FfSPOa82z8w: YouTube is checking whether this network is a bot; asking again in 5 s
+04:55:51.2 Wr_xx70qA0Q: YouTube is checking whether this network is a bot; asking again in 5 s
+04:55:51.2 S1ApTxhS0i4: YouTube is checking whether this network is a bot; asking again in 5 s
+04:55:51.2 gsn2CMMgoeI: YouTube is checking whether this network is a bot; asking again in 5 s
+04:55:56.9 FfSPOa82z8w: YouTube is checking whether this network is a bot; asking again in 10 s
+04:56:32.5 Short dQw4w9WgXcQ: YouTube answered as VISIONOS in 719 ms, plays from the files through KTube's loader
+04:56:32.7 77tAAqj-9qo: YouTube is checking whether this network is a bot; asking again in 2 s
+04:56:32.7 T37tuuvZnbE: YouTube is checking whether this network is a bot; asking again in 2 s
+04:56:32.8 files: itag 140 index: answer 206, 1019 bytes, 22 pieces and the header, 349 ms
+04:56:32.8 8VAWqwcg4fk: YouTube is checking whether this network is a bot; asking again in 2 s
+04:56:33.0 files: itag 134 index: answer 206, 1229 bytes, 38 pieces and the header, 56 ms
+04:56:33.0 files: itag 137 index: answer 206, 1230 bytes, 38 pieces and the header, 565 ms
+04:56:33.6 Short dQw4w9WgXcQ: playing after 1832 ms
+04:56:33.6 files: itag 135 index: answer 206, 1229 bytes, 38 pieces and the header, 47 ms
+04:56:34.4 files: itag 136 index: answer 206, 1228 bytes, 38 pieces and the header, 46 ms
+04:56:35.7 77tAAqj-9qo: YouTube is checking whether this network is a bot; asking again in 5 s
+04:56:35.8 8VAWqwcg4fk: YouTube is checking whether this network is a bot; asking again in 5 s
+04:56:35.8 T37tuuvZnbE: YouTube is checking whether this network is a bot; asking again in 5 s
+04:56:44.4 ▶ dQw4w9WgXcQ 
+04:56:45.1 dQw4w9WgXcQ: playing after 658 ms

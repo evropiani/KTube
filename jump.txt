@@ -1,0 +1,1 @@
+playing=true time=11 duration=213 aspect=1.78 hls=true rewritten=false files=true loader=true size=640x360 bitrate=1188k client=VISIONOS formats=27 related=20 comments=true sponsor=0 endscreen=4 heatmap=100 ambient=2 controls=shown error=- loadedTo=76 jump=180 playing after 1536 ms at=180 bar=180 error=-
