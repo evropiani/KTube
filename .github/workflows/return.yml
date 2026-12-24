@@ -10,8 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         device: [iPhone]
-    runs-on: macos-15-intel
-    timeout-minutes: 90
+        mac: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
@@ -20,7 +21,6 @@ jobs:
       - name: Build
         run: |
           UDID=$(python3 probe/simulator.py ${{ matrix.device }}); echo "UDID=$UDID" >> "$GITHUB_ENV"
-          (xcrun simctl boot "$UDID" || true) &
           brew install -q xcodegen
           (cd probe && xcodegen generate)
           xcodebuild build-for-testing -project probe/Probe.xcodeproj -scheme Probe -sdk iphonesimulator \
@@ -33,28 +33,32 @@ jobs:
         run: |
           mkdir -p shots
           export TEST_RUNNER_SHOTS="$PWD/shots" TEST_RUNNER_TARGET=app.ktube.ios.ABCDE12345
-          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          within() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          for try in 1 2 3; do
+            within 420 xcrun simctl bootstatus "$UDID" -b > /dev/null && break
+            echo "the simulator didn't start, try $try"; within 60 xcrun simctl shutdown "$UDID" || true
+          done
           APP=build/Build/Products/Debug-iphonesimulator/KTube.app
           plutil -replace CFBundleIdentifier -string app.ktube.ios.ABCDE12345 $APP/Info.plist
           for x in $APP/PlugIns/*.appex; do plutil -replace CFBundleIdentifier -string app.ktube.ios.ABCDE12345.share $x/Info.plist; codesign -f -s - $x; done
           codesign -f -s - $APP
-          xcrun simctl install "$UDID" $APP
-          SIMCTL_CHILD_KTUBE_STREAM=https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8 SIMCTL_CHILD_KTUBE_SCREEN=mini xcrun simctl launch "$UDID" $TEST_RUNNER_TARGET
-          DOCS="$(xcrun simctl get_app_container "$UDID" $TEST_RUNNER_TARGET data)"
-          for i in $(seq 1 120); do [ -f "$DOCS/Documents/ktube-ready-mini" ] && break; sleep 1; done
-          cat "$DOCS/Documents/ktube-ready-mini"; echo
-          RESULT=0
-          xcodebuild test-without-building -project probe/Probe.xcodeproj -scheme Probe -derivedDataPath pbuild \
-            -destination "id=$UDID" > t.log 2>&1 || { RESULT=1; grep -E "error:" t.log | head; }
-          cat shots/result.txt
-          tail -40 "$DOCS/Library/Caches/playback-log.txt" || true
-          xcrun simctl spawn "$UDID" log show --last 8m --style compact --predicate 'process == "mediaremoted"' 2>/dev/null | grep -E "ParentApp|effectiveBundle" | cut -c1-300 | tail -4 || true
-          exit $RESULT
-      - if: always()
-        name: Show the pictures in the log
-        run: |
-          for f in shots/return-*.png; do
-            [ -f "$f" ] || continue
-            sips -Z 700 -s format jpeg -s formatOptions 45 "$f" --out small.jpg > /dev/null
-            echo "PICTURE $(basename "$f") $(base64 -i small.jpg | tr -d '\n')"
+          within 300 xcrun simctl install "$UDID" $APP
+          RESULT=0; DOCS=""
+          for stay in 1 0; do
+            echo "===== STAY=$stay"
+            xcrun simctl terminate "$UDID" $TEST_RUNNER_TARGET 2>/dev/null || true
+            [ -n "$DOCS" ] && rm -f "$DOCS/Documents/ktube-ready-mini"
+            SIMCTL_CHILD_KTUBE_STAY=$stay SIMCTL_CHILD_KTUBE_STREAM=https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8 SIMCTL_CHILD_KTUBE_SCREEN=mini xcrun simctl launch "$UDID" $TEST_RUNNER_TARGET
+            DOCS="$(xcrun simctl get_app_container "$UDID" $TEST_RUNNER_TARGET data)"
+            for i in $(seq 1 120); do [ -f "$DOCS/Documents/ktube-ready-mini" ] && break; sleep 1; done
+            cat "$DOCS/Documents/ktube-ready-mini"; echo
+            export TEST_RUNNER_STAY=$stay; rm -f shots/*
+            xcodebuild test-without-building -project probe/Probe.xcodeproj -scheme Probe -derivedDataPath pbuild \
+              -destination "id=$UDID" > t.log 2>&1 || { RESULT=1; grep -E "error:" t.log | head; }
+            cat shots/result.txt
+            for f in shots/return-*.png; do
+              sips -Z 500 -s format jpeg -s formatOptions 40 "$f" --out small.jpg > /dev/null
+              echo "PICTURE $(basename "$f" .png)-$stay.png $(base64 -i small.jpg | tr -d '\n')"
+            done
           done
+          exit $RESULT

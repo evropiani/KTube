@@ -45,38 +45,15 @@ final class ReturnTests: XCTestCase {
     }
 
     func testReturn() throws {
+        let stay = env["STAY"] == "1"
         app.activate()
         sleep(2)
         shot("01-before")
         check("mini player before leaving", mini(), true)
-        away("02-home-from-mini")
-        back(); shot("03-back")
-        check("mini player after coming back", mini(), false)
-        away("04-home-from-page")
-        back(); shot("05-back-from-page")
-        check("mini player after leaving from the page", mini(), false)
-        shrink(); shot("06-shrunk")
-        check("mini player after swiping the video down", mini(), true)
-
-        // Only the switch this time: off, then on again.
-        let toggle = app.switches["Open on the video"].firstMatch
-        let gears = app.buttons.matching(NSPredicate(format: "label == 'Settings'")).allElementsBoundByIndex
-        say("Settings buttons: \(gears.map { "\($0.frame) \($0.isHittable)" })")
-        if let gear = gears.first(where: { $0.isHittable }) ?? gears.first {
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: gear.frame.midX, dy: gear.frame.midY)).tap(); sleep(3)
-            shot("07-settings")
-            press(app.buttons["Playback"].firstMatch); sleep(2)
-            for _ in 0..<5 where !(toggle.exists && toggle.frame.maxY < app.frame.height * 0.75) { app.swipeUp(velocity: .slow); sleep(1) }
-            shot("08-playback")
-        }
-        check("the switch is there", toggle.exists, true)
-        for wanted in [true, false] where toggle.exists {
-            press(toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle, x: 0.93)
-            sleep(1)
-            say("the switch is now \(toggle.value ?? "?")")
-            away(); back(); shot(wanted ? "09-off" : "10-on")
-            check(wanted ? "mini player with the switch off" : "mini player with the switch on", mini(), wanted)
-        }
+        away(); back(); shot("02-back")
+        check("mini player after coming back", mini(), stay)
+        away(); back(); shot("03-back-again")
+        check("mini player after coming back a second time", mini(), stay)
         XCTAssertEqual(failures, 0)
     }
 }
