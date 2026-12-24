@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone]
+        device: [iPhone, iPad]
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -39,7 +39,7 @@ jobs:
           for x in $APP/PlugIns/*.appex; do plutil -replace CFBundleIdentifier -string app.ktube.ios.ABCDE12345.share $x/Info.plist; codesign -f -s - $x; done
           codesign -f -s - $APP
           xcrun simctl install "$UDID" $APP
-          SIMCTL_CHILD_KTUBE_SCREEN=mini xcrun simctl launch "$UDID" $TEST_RUNNER_TARGET
+          SIMCTL_CHILD_KTUBE_VIDEO_QUERY="Sprite Fright Blender open movie" SIMCTL_CHILD_KTUBE_SCREEN=mini xcrun simctl launch "$UDID" $TEST_RUNNER_TARGET
           DOCS="$(xcrun simctl get_app_container "$UDID" $TEST_RUNNER_TARGET data)"
           for i in $(seq 1 120); do [ -f "$DOCS/Documents/ktube-ready-mini" ] && break; sleep 1; done
           cat "$DOCS/Documents/ktube-ready-mini"; echo

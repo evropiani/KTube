@@ -75,9 +75,15 @@ final class ReturnTests: XCTestCase {
         // The switch, in Settings.
         open("ktube://channel/UCSMOQeBJ2RAnuFungnQOxLg")
         for tab in ["Home"] where app.buttons[tab].firstMatch.exists { app.buttons[tab].firstMatch.tap(); sleep(1) }
-        let settings = app.buttons["Settings"].firstMatch
-        if settings.waitForExistence(timeout: 6) {
-            settings.tap(); sleep(2)
+        shot("10-home")
+        if app.buttons["Settings"].firstMatch.waitForExistence(timeout: 6) {
+            let all = app.buttons.matching(NSPredicate(format: "label == 'Settings'")).allElementsBoundByIndex
+            say("Settings buttons: \(all.map { "\($0.frame) \($0.isHittable)" })")
+            if let settings = all.first(where: { $0.isHittable }) { settings.tap() } else {
+                let frame = all[0].frame
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+            }
+            sleep(2)
             app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Playback'")).firstMatch.tap(); sleep(2)
             let toggle = app.switches["Open on the video"].firstMatch
             for _ in 0..<4 where !(toggle.exists && toggle.isHittable) { app.swipeUp(velocity: .slow); sleep(1) }
