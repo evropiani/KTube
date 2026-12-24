@@ -1108,7 +1108,6 @@ final class PlayerModel {
                 self.rolling = playing
                 if self.isPlaying, status == .paused { self.stoppedAt = Date() }
                 self.isPlaying = status != .paused
-                NSLog("RETURNLOG status \(status.rawValue) app \(UIApplication.shared.applicationState.rawValue)")
                 if self.isPlaying, self.player.timeControlStatus != .paused { self.pausedByHand = false }
                 self.buffering = status == .waitingToPlayAtSpecifiedRate && waiting != .noItemToPlay
                 // The picture has started moving (a new video once it has loaded, or after a
@@ -1590,7 +1589,6 @@ final class PlayerModel {
     }
 
     private func enteredBackground() {
-        NSLog("RETURNLOG background pip \(pipActive) \(presentation) status \(player.timeControlStatus.rawValue)")
         recordHistory(force: true)
         guard video != nil, !pipActive else { return }
         guard model.settings.settings.backgroundPlay else {
@@ -1623,7 +1621,6 @@ final class PlayerModel {
      * so does Picture in Picture that was started by hand.
      */
     private func openOnVideo() {
-        NSLog("RETURNLOG back pip \(pipActive) really \(pip?.isPictureInPictureActive ?? false) \(presentation) status \(player.timeControlStatus.rawValue)")
         guard model.settings.settings.playerOnReturn, presentation == .mini, player.timeControlStatus != .paused,
               !(pipActive && pipByHand), model.ui.shortsViewer == nil, Date().timeIntervalSince(model.linkOpened) > 3
         else { return }
@@ -1636,7 +1633,6 @@ final class PlayerModel {
     }
 
     private func becameActive() {
-        NSLog("RETURNLOG active comes back \(pipComesBack) really \(pip?.isPictureInPictureActive ?? false)")
         guard pipComesBack else { return }
         pipComesBack = false
         if let pip, pip.isPictureInPictureActive { pip.stopPictureInPicture() }
@@ -1646,7 +1642,6 @@ final class PlayerModel {
 
     /** The view the picture is drawn in, which Picture in Picture takes over. */
     func attach(_ newLayer: AVPlayerLayer) {
-        NSLog("RETURNLOG attach new \(layer !== newLayer) pip \(pipActive)")
         guard layer !== newLayer else { return }
         layer = newLayer
         newLayer.player = player
@@ -1675,16 +1670,9 @@ final class PlayerModel {
     }
 
     fileprivate func pipChanged(_ active: Bool) {
-        NSLog("RETURNLOG pipChanged \(active) was \(pipActive) \(presentation) status \(player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue)")
         pipActive = active
         if !active { pipByHand = false }
-        if ProcessInfo.processInfo.environment["PIP_WHEN"] == "did" { return }
         if active, presentation == .expanded, !fullscreen { presentation = .mini }
-    }
-
-    fileprivate func pipStarted() {
-        NSLog("RETURNLOG started: \(presentation) app \(UIApplication.shared.applicationState.rawValue)")
-        if ProcessInfo.processInfo.environment["PIP_WHEN"] == "did", pipActive, presentation == .expanded, !fullscreen { presentation = .mini }
     }
 
     fileprivate func restoreFromPiP() {
@@ -1777,23 +1765,14 @@ private final class PiPDelegate: NSObject, AVPictureInPictureControllerDelegate 
     weak var owner: PlayerModel?
 
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        NSLog("RETURNLOG pip will start")
         Task { @MainActor in owner?.pipChanged(true) }
     }
 
-    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        NSLog("RETURNLOG pip did start")
-        Task { @MainActor in owner?.pipStarted() }
-    }
-    func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) { NSLog("RETURNLOG pip will stop") }
-
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
-        NSLog("RETURNLOG pip failed \(error)")
         Task { @MainActor in owner?.pipChanged(false) }
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        NSLog("RETURNLOG pip did stop")
         Task { @MainActor in owner?.pipChanged(false) }
     }
 
