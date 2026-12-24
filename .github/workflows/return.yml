@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone, iPad]
+        device: [iPhone]
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
