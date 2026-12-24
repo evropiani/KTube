@@ -9,8 +9,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone]
-    runs-on: macos-15-intel
+        device: [iPad]
+        mac: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -49,6 +50,7 @@ jobs:
           cat shots/result.txt
           tail -40 "$DOCS/Library/Caches/playback-log.txt" || true
           xcrun simctl spawn "$UDID" log show --last 8m --style compact --predicate 'process == "mediaremoted"' 2>/dev/null | grep -E "ParentApp|effectiveBundle" | cut -c1-300 | tail -4 || true
+          xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'eventMessage CONTAINS "RETURNLOG"' 2>/dev/null | cut -c1-220 | tail -150 || true
           exit $RESULT
       - if: always()
         name: Show the pictures in the log
