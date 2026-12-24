@@ -74,7 +74,12 @@ final class ReturnTests: XCTestCase {
 
         // The switch, in Settings.
         open("ktube://channel/UCSMOQeBJ2RAnuFungnQOxLg")
-        for tab in ["Home"] where app.buttons[tab].firstMatch.exists { app.buttons[tab].firstMatch.tap(); sleep(1) }
+        // Off the search, off the channel's page, then Home itself.
+        for _ in 0..<3 where !(app.buttons["Settings"].firstMatch.exists && app.buttons["Settings"].firstMatch.isHittable) {
+            let home = app.buttons["Home"].firstMatch
+            if home.exists, home.isHittable { home.tap() }
+            sleep(2)
+        }
         shot("10-home")
         if app.buttons["Settings"].firstMatch.waitForExistence(timeout: 6) {
             let all = app.buttons.matching(NSPredicate(format: "label == 'Settings'")).allElementsBoundByIndex

@@ -250,6 +250,13 @@ final class PlayerModel {
     private func load(_ item: VideoItem, playlistId: String?, startAt: Double?, reuse: StreamInfo? = nil) async {
         let settings = model.settings.settings
         let resume = startAt ?? (settings.resumePlayback ? model.library.resumePosition(item.id) : nil)
+        if let test = ProcessInfo.processInfo.environment["KTUBE_STREAM"].flatMap(URL.init(string:)) {
+            playingOffline = true
+            start(AVPlayerItem(asset: AVURLAsset(url: test)), at: resume)
+            if duration == 0 { duration = 1800 }
+            loading = false
+            return
+        }
         // A downloaded copy plays from the phone, with no network at all.
         if let local = model.downloads.localVideo(item.id) {
             playingOffline = true
