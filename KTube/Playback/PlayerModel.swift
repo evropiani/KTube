@@ -1678,7 +1678,13 @@ final class PlayerModel {
         NSLog("RETURNLOG pipChanged \(active) was \(pipActive) \(presentation) status \(player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue)")
         pipActive = active
         if !active { pipByHand = false }
+        if ProcessInfo.processInfo.environment["PIP_WHEN"] == "did" { return }
         if active, presentation == .expanded, !fullscreen { presentation = .mini }
+    }
+
+    fileprivate func pipStarted() {
+        NSLog("RETURNLOG started: \(presentation) app \(UIApplication.shared.applicationState.rawValue)")
+        if ProcessInfo.processInfo.environment["PIP_WHEN"] == "did", pipActive, presentation == .expanded, !fullscreen { presentation = .mini }
     }
 
     fileprivate func restoreFromPiP() {
@@ -1775,7 +1781,10 @@ private final class PiPDelegate: NSObject, AVPictureInPictureControllerDelegate 
         Task { @MainActor in owner?.pipChanged(true) }
     }
 
-    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) { NSLog("RETURNLOG pip did start") }
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        NSLog("RETURNLOG pip did start")
+        Task { @MainActor in owner?.pipStarted() }
+    }
     func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) { NSLog("RETURNLOG pip will stop") }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {

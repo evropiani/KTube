@@ -40,23 +40,23 @@ jobs:
           for x in $APP/PlugIns/*.appex; do plutil -replace CFBundleIdentifier -string app.ktube.ios.ABCDE12345.share $x/Info.plist; codesign -f -s - $x; done
           codesign -f -s - $APP
           xcrun simctl install "$UDID" $APP
-          SIMCTL_CHILD_KTUBE_STREAM=https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8 SIMCTL_CHILD_KTUBE_SCREEN=mini xcrun simctl launch "$UDID" $TEST_RUNNER_TARGET
-          DOCS="$(xcrun simctl get_app_container "$UDID" $TEST_RUNNER_TARGET data)"
-          for i in $(seq 1 120); do [ -f "$DOCS/Documents/ktube-ready-mini" ] && break; sleep 1; done
-          cat "$DOCS/Documents/ktube-ready-mini"; echo
           RESULT=0
-          xcodebuild test-without-building -project probe/Probe.xcodeproj -scheme Probe -derivedDataPath pbuild \
-            -destination "id=$UDID" > t.log 2>&1 || { RESULT=1; grep -E "error:" t.log | head; }
-          cat shots/result.txt
-          tail -40 "$DOCS/Library/Caches/playback-log.txt" || true
-          xcrun simctl spawn "$UDID" log show --last 8m --style compact --predicate 'process == "mediaremoted"' 2>/dev/null | grep -E "ParentApp|effectiveBundle" | cut -c1-300 | tail -4 || true
-          xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'eventMessage CONTAINS "RETURNLOG"' 2>/dev/null | cut -c1-220 | tail -150 || true
-          exit $RESULT
-      - if: always()
-        name: Show the pictures in the log
-        run: |
-          for f in shots/return-*.png; do
-            [ -f "$f" ] || continue
-            sips -Z 700 -s format jpeg -s formatOptions 45 "$f" --out small.jpg > /dev/null
-            echo "PICTURE $(basename "$f") $(base64 -i small.jpg | tr -d '\n')"
+          for when in will did; do
+            echo "===== PIP_WHEN=$when"
+            xcrun simctl terminate "$UDID" $TEST_RUNNER_TARGET 2>/dev/null || true
+            [ -n "${DOCS:-}" ] && rm -f "$DOCS/Documents/ktube-ready-mini"
+            SIMCTL_CHILD_PIP_WHEN=$when SIMCTL_CHILD_KTUBE_STREAM=https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8 SIMCTL_CHILD_KTUBE_SCREEN=mini xcrun simctl launch "$UDID" $TEST_RUNNER_TARGET
+            DOCS="$(xcrun simctl get_app_container "$UDID" $TEST_RUNNER_TARGET data)"
+            for i in $(seq 1 120); do [ -f "$DOCS/Documents/ktube-ready-mini" ] && break; sleep 1; done
+            head -c 200 "$DOCS/Documents/ktube-ready-mini"; echo
+            rm -f shots/*
+            xcodebuild test-without-building -project probe/Probe.xcodeproj -scheme Probe -derivedDataPath pbuild \
+              -destination "id=$UDID" > t.log 2>&1 || { RESULT=1; grep -E "error:" t.log | head; }
+            cat shots/result.txt; date -u
+            xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate 'eventMessage CONTAINS "RETURNLOG"' 2>/dev/null | cut -c1-220 | tail -150 || true
+            for f in shots/return-*.png; do
+              sips -Z 500 -s format jpeg -s formatOptions 40 "$f" --out small.jpg > /dev/null
+              echo "PICTURE $(basename "$f" .png)-$when.png $(base64 -i small.jpg | tr -d '\n')"
+            done
           done
+          exit $RESULT
