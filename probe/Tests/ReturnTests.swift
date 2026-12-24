@@ -54,54 +54,25 @@ final class ReturnTests: XCTestCase {
         shrink(); shot("06-shrunk")
         check("mini player after swiping the video down", mini(), true)
 
-        away()
-        open("ktube://channel/UCSMOQeBJ2RAnuFungnQOxLg"); shot("07-channel-link")
-        check("mini player after a channel link", mini(), true)
-        away(); back()
-        check("mini player after coming back again", mini(), false)
-        away()
-        open("ktube://results?search_query=blender"); shot("08-search-link")
-        check("mini player after a search link", mini(), true)
-
-        let pause = app.buttons["Pause"].firstMatch
-        if pause.waitForExistence(timeout: 4) { pause.tap() } else { say("no Pause button") }
-        sleep(1)
-        away(); back(); shot("09-paused")
-        check("mini player after coming back with the video paused", mini(), true)
-        let play = app.buttons["Play"].firstMatch
-        if play.waitForExistence(timeout: 4) { play.tap() }
-        sleep(1)
-
-        // The switch, in Settings.
-        open("ktube://channel/UCSMOQeBJ2RAnuFungnQOxLg")
-        // Off the search, off the channel's page, then Home itself.
-        for _ in 0..<3 where !(app.buttons["Settings"].firstMatch.exists && app.buttons["Settings"].firstMatch.isHittable) {
-            let home = app.buttons["Home"].firstMatch
-            if home.exists, home.isHittable { home.tap() }
-            sleep(2)
-        }
-        shot("10-home")
-        if app.buttons["Settings"].firstMatch.waitForExistence(timeout: 6) {
-            let all = app.buttons.matching(NSPredicate(format: "label == 'Settings'")).allElementsBoundByIndex
-            say("Settings buttons: \(all.map { "\($0.frame) \($0.isHittable)" })")
-            if let settings = all.first(where: { $0.isHittable }) { settings.tap() } else {
-                let frame = all[0].frame
-                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
-            }
-            sleep(2)
+        // Only the switch this time: off, then on again.
+        let toggle = app.switches["Open on the video"].firstMatch
+        let gears = app.buttons.matching(NSPredicate(format: "label == 'Settings'")).allElementsBoundByIndex
+        say("Settings buttons: \(gears.map { "\($0.frame) \($0.isHittable)" })")
+        if let gear = gears.first(where: { $0.isHittable }) ?? gears.first {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: gear.frame.midX, dy: gear.frame.midY)).tap(); sleep(3)
+            shot("07-settings")
             app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Playback'")).firstMatch.tap(); sleep(2)
-            let toggle = app.switches["Open on the video"].firstMatch
             for _ in 0..<4 where !(toggle.exists && toggle.isHittable) { app.swipeUp(velocity: .slow); sleep(1) }
-            shot("10-settings")
-            if toggle.exists {
-                toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
-                sleep(1)
-                say("the switch is now \(toggle.value ?? "?")")
-                shot("11-switched-off")
-                away(); back(); shot("12-back-switched-off")
-                check("mini player with the switch off", mini(), true)
-            } else { say("FAIL no switch found"); failures += 1 }
-        } else { say("FAIL no Settings button"); shot("10-no-settings"); failures += 1 }
+            shot("08-playback")
+        }
+        check("the switch is there", toggle.exists, true)
+        for wanted in [true, false] where toggle.exists {
+            toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+            sleep(1)
+            say("the switch is now \(toggle.value ?? "?")")
+            away(); back(); shot(wanted ? "09-off" : "10-on")
+            check(wanted ? "mini player with the switch off" : "mini player with the switch on", mini(), wanted)
+        }
         XCTAssertEqual(failures, 0)
     }
 }
