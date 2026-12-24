@@ -16,6 +16,18 @@ struct WhatsNewItem: Identifiable {
 @MainActor
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.9.2": [
+            WhatsNewItem(
+                icon: "lock.iphone",
+                title: "Tap the video, KTube opens",
+                text: "Tapping what's playing on the Lock Screen, in the Dynamic Island or in Control Center opens KTube now, on the video's page."
+            ),
+            WhatsNewItem(
+                icon: "play.rectangle.fill",
+                title: "Back on the video",
+                text: "Whenever you come back to KTube while a video plays, its page is there, and a picture that floated over other apps goes back into it. Swipe the video down to browse, or turn this off in Settings → Playback → Open on the video."
+            ),
+        ],
         "1.9.1": [
             WhatsNewItem(
                 icon: "arrow.down.circle",

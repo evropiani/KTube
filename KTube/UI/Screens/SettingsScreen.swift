@@ -246,8 +246,11 @@ private struct PlaybackSettings: View {
                     model.player.updatePiPSetting()
                 }
             ))
+            Toggle("Open on the video", isOn: setting(\.playerOnReturn))
             Toggle("Turn sideways for full screen", isOn: setting(\.rotateToFullscreen))
             Toggle("Even out loudness", isOn: setting(\.normalizeVolume))
+        } footer: {
+            Footnote(text: "Open on the video: coming back to KTube while a video plays shows its page, from the Lock Screen, the Dynamic Island or the Home Screen. Off, KTube opens where you left it.")
         }
         Section {
             Picker("Double-tap to seek", selection: setting(\.doubleTapSeconds)) {

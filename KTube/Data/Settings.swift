@@ -55,6 +55,8 @@ struct Settings: Codable, Equatable {
     var backgroundPlay = true
     var autoPiP = true
     var rotateToFullscreen = true
+    /** Coming back to KTube while a video plays shows its page, as a tap on the video in iOS's own player should. */
+    var playerOnReturn = true
     var resumePlayback = true
     var captionsOn = false
     var captionLanguage = "en"

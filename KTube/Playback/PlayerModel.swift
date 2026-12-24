@@ -83,6 +83,10 @@ final class PlayerModel {
     @ObservationIgnored private weak var layer: AVPlayerLayer?
     @ObservationIgnored private var pip: AVPictureInPictureController?
     private let pipDelegate = PiPDelegate()
+    /** Picture in Picture was started with its button, not by leaving KTube. */
+    @ObservationIgnored private var pipByHand = false
+    /** The picture goes back into the video's page once KTube is in front again. */
+    @ObservationIgnored private var pipComesBack = false
     @ObservationIgnored private var cues: [CaptionCue] = []
     @ObservationIgnored private var skipped: Set<String> = []
     @ObservationIgnored private var timeObserver: Any?
@@ -1549,6 +1553,9 @@ final class PlayerModel {
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.enteringForeground() }
         }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.becameActive() }
+        }
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         center.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.deviceRotated() }
@@ -1596,6 +1603,32 @@ final class PlayerModel {
 
     private func enteringForeground() {
         layer?.player = player
+        openOnVideo()
+    }
+
+    /**
+     * Back in KTube while a video plays: its page, so a tap on the video on the
+     * Lock Screen or in the Dynamic Island lands there. iOS opens the app for
+     * such a tap but doesn't say so, hence on every return. What was opened on
+     * top (a sheet, a Short, the page of a link that just came in) stays, and
+     * so does Picture in Picture that was started by hand.
+     */
+    private func openOnVideo() {
+        guard model.settings.settings.playerOnReturn, presentation == .mini, player.timeControlStatus != .paused,
+              !(pipActive && pipByHand), model.ui.shortsViewer == nil, Date().timeIntervalSince(model.linkOpened) > 3
+        else { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard scenes.flatMap(\.windows).allSatisfy({ $0.rootViewController?.presentedViewController == nil }) else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { expand() }
+        pipComesBack = pipActive
+    }
+
+    private func becameActive() {
+        guard pipComesBack else { return }
+        pipComesBack = false
+        if let pip, pip.isPictureInPictureActive { pip.stopPictureInPicture() }
     }
 
     // =================================================== picture in picture ==
@@ -1617,7 +1650,12 @@ final class PlayerModel {
 
     func togglePiP() {
         guard let pip else { return }
-        if pip.isPictureInPictureActive { pip.stopPictureInPicture() } else { pip.startPictureInPicture() }
+        if pip.isPictureInPictureActive {
+            pip.stopPictureInPicture()
+        } else {
+            pipByHand = true
+            pip.startPictureInPicture()
+        }
     }
 
     func updatePiPSetting() {
@@ -1626,6 +1664,7 @@ final class PlayerModel {
 
     fileprivate func pipChanged(_ active: Bool) {
         pipActive = active
+        if !active { pipByHand = false }
         if active, presentation == .expanded, !fullscreen { presentation = .mini }
     }
 
@@ -1689,6 +1728,7 @@ final class PlayerModel {
         if let nowPlayingArtwork { info[MPMediaItemPropertyArtwork] = nowPlayingArtwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
+        NowPlayingLink.claim()
     }
 
     private func loadArtwork() {
@@ -1719,6 +1759,10 @@ private final class PiPDelegate: NSObject, AVPictureInPictureControllerDelegate 
 
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         Task { @MainActor in owner?.pipChanged(true) }
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        Task { @MainActor in owner?.pipChanged(false) }
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {

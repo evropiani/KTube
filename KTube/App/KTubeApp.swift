@@ -10,7 +10,10 @@ struct KTubeApp: App {
         WindowGroup {
             RootView()
                 .onOpenURL { url in
-                    _ = AppModel.shared.handle(link: Links.youtube(fromAppLink: url.absoluteString))
+                    let model = AppModel.shared
+                    // Noted at once: iOS can hand over the link before it says the app is back,
+                    // and the page the link opened stays on top then (see openOnVideo).
+                    if model.handle(link: Links.youtube(fromAppLink: url.absoluteString)) { model.linkOpened = Date() }
                 }
         }
     }

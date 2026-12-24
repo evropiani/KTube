@@ -155,6 +155,9 @@ final class AppModel {
     /** The Shorts viewer's own feed while it's open. */
     @ObservationIgnored weak var viewerShorts: ShortsModel?
 
+    /** When a link last opened KTube on something of its own. */
+    @ObservationIgnored var linkOpened = Date.distantPast
+
     /** True on mobile data or a hotspot, where streams are kept smaller. */
     private(set) var metered = false
     private let monitor = NWPathMonitor()
@@ -262,6 +265,8 @@ final class AppModel {
         case .channel(let id):
             open(.channel(id))
         case .search(let q):
+            if player.presentation == .expanded { player.minimize() }
+            if ui.shortsViewer != nil { ui.shortsViewer = nil }
             ui.select(.search)
             ui.searchQuery = q
             ui.submittedQuery = q
