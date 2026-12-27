@@ -308,7 +308,7 @@ jobs:
               "" \
               "## Install" \
               "" \
-              "Download **KTube.ipa** below. Cheap, and by far the easiest: **FlareStore**, https://flarestore.vip/r/evropiani (a few dollars for a whole year, no computer; referral link). Free: Sideloadly (Windows, Mac), AltStore or SideStore with your own Apple ID. Step by step: https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/INSTALL.md" \
+              "Download **KTube.ipa** below. Cheap, and by far the easiest: **FlareStore**, https://flarestore.vip/r/evropiani (a few dollars for a whole year, no computer). Free: Sideloadly (Windows, Mac), AltStore or SideStore with your own Apple ID. Step by step: https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/INSTALL.md" \
               > "$NOTES_FILE"
           fi
           cp "$NOTES_FILE" notes.md
