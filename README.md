@@ -54,8 +54,36 @@ and you can download them or save clips.
 
 ## Install
 
-Download `KTube.ipa` from the latest release and sideload it with Sideloadly,
-AltStore or SideStore. Step by step: [docs/INSTALL.md](docs/INSTALL.md).
+KTube isn't on the App Store. You install it yourself (*sideloading*), and
+there are two ways, a cheap one and a free one. Both are explained step by
+step in [docs/INSTALL.md](docs/INSTALL.md).
+
+### Cheap: FlareStore
+
+**[FlareStore](https://flarestore.vip/r/evropiani) is by far the easiest
+method.** It costs a few dollars for a whole year, needs no computer, and
+there is nothing to refresh every week. Get a plan (the cheapest is enough),
+install the FlareStore app, add the source
+`https://evropiani.com/apps.json` and install KTube from it.
+[Step by step](docs/INSTALL.md#cheap-flarestore)
+
+<sub>Referral link: the price is the same for you, and evropiani gets a share.</sub>
+
+### Free: your own Apple ID
+
+Download `KTube.ipa` from the
+[latest release](https://github.com/evropiani/KTube/releases/latest) and
+install it with a free Apple ID, using [Sideloadly](https://sideloadly.io) or
+[AltStore](https://altstore.io) (Windows, macOS),
+[Impactor](https://github.com/khcrysalis/PlumeImpactor) (Linux), or SideStore
+on the iPhone. It has to be re-signed every 7 days.
+[Step by step](docs/INSTALL.md#free-your-own-apple-id)
+
+### Updates
+
+**Source for FlareStore, AltStore and SideStore:**
+`https://evropiani.com/apps.json`
+Add it once and new versions arrive as updates.
 
 ## Open YouTube links in KTube
 
@@ -96,3 +124,7 @@ out (subscriptions then stay on the phone), or sign in with a second account.
 
 GPL-3.0. KTube isn't made by or connected with YouTube or Google. YouTube is a
 trademark of Google LLC.
+
+The license covers the code, not the names “evropiani” and “KTube” or their
+logos and icons. If you publish a version of your own, give it another name and
+icon.
