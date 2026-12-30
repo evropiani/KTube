@@ -1,0 +1,6 @@
+playing=true time=5 duration=213 aspect=1.78 hls=true rewritten=false files=true loader=true size=640x360 bitrate=1188k client=VISIONOS formats=27 related=20 comments=true sponsor=0 endscreen=4 heatmap=100 ambient=2 controls=faded error=-
+playing: mini=true opened=true kept=true goes-on=true from=6.7 to=9.2
+paused: mini=true opened=true kept=true goes-on=true from=9.3 to=11.8
+in a mix: mini=true opened=true kept=true goes-on=true from=13.3 to=15.8 list=25 next=yPYZpwSpKmA
+on Home, from the mix: mini=true opened=true kept=true goes-on=true from=21.3 to=24.0 list=25
+started over: mini=true opened=true kept=false goes-on=false from=25.5 to=25.2
