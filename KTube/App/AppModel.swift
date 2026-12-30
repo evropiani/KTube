@@ -221,7 +221,12 @@ final class AppModel {
             openShorts([video], start: 0)
             return
         }
-        player.play(video, playlistId: playlistId, startAt: startAt)
+        // The video in the player already only opens its page; it doesn't start again.
+        switch player.tap(on: video.id, playlistId: playlistId, startAt: startAt) {
+        case .play: player.play(video, playlistId: playlistId, startAt: startAt)
+        case .open: player.reopen()
+        case .openInPlaylist(let id): player.reopen(playlistId: id)
+        }
     }
 
     /** Opens the Shorts player at [start] in [videos], going on with YouTube's Shorts after them. */

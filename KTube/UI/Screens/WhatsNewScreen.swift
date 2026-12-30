@@ -16,6 +16,13 @@ struct WhatsNewItem: Identifiable {
 @MainActor
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.9.3": [
+            WhatsNewItem(
+                icon: "play.rectangle.fill",
+                title: "Tap the video that's playing",
+                text: "On Home, in the search results or in any other list, tapping the video in the mini player opens its page now, and it goes on where it is instead of starting over."
+            ),
+        ],
         "1.9.2": [
             WhatsNewItem(
                 icon: "lock.iphone",

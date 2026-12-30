@@ -237,6 +237,8 @@ enum ScreenshotDriver {
                 case "mini":
                     player.minimize()
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
+                case "sametap":
+                    note += "\n" + (await sameTap())
                 case "comments":
                     model.ui.commentsOpen = true
                     try? await Task.sleep(nanoseconds: 6_000_000_000)
@@ -418,6 +420,35 @@ enum ScreenshotDriver {
             "same-list=\(now === scroll)",
             "kept=\(now === scroll && abs(after - before) < 2)",
         ].joined(separator: " ")
+    }
+
+    /** The video that plays tapped again from under the mini player: its page opens, and nothing starts over. */
+    private static func sameTap() async -> String {
+        let model = AppModel.shared
+        let player = model.player
+        func tap(_ name: String, _ action: () -> Void) async -> String {
+            player.minimize()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            let item = player.player.currentItem
+            let before = player.player.currentTime().seconds
+            let mini = player.presentation == .mini
+            action()
+            let kept = item != nil && player.player.currentItem === item && !player.loading
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            let after = player.player.currentTime().seconds
+            let goesOn = kept && player.player.currentItem === item && player.isPlaying && after > before && after - before < 6
+            return "\(name): mini=\(mini) opened=\(player.presentation == .expanded) kept=\(kept) goes-on=\(goesOn) from=\(String(format: "%.1f", before)) to=\(String(format: "%.1f", after))"
+        }
+        var lines = [await tap("playing") { model.play(testVideo) }]
+        player.pause()
+        lines.append(await tap("paused") { model.play(testVideo) })
+        lines.append(await tap("in a mix") { model.play(testVideo, playlistId: "RD" + testVideo.id) })
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        lines[2] += " list=\(player.queue?.videos.count ?? 0) next=\(player.nextVideo?.id ?? "-")"
+        lines.append(await tap("on Home, from the mix") { model.play(testVideo) } + " list=\(player.queue?.videos.count ?? 0)")
+        // As every tap did before 1.9.3, to see that this check notices it.
+        lines.append(await tap("started over") { player.play(testVideo) })
+        return lines.joined(separator: "\n")
     }
 
     /** Waits until the test video plays (or fails), and says how it went. */

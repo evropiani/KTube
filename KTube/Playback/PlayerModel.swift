@@ -246,6 +246,29 @@ final class PlayerModel {
         userQueue.removeAll { $0.id == item.id }
     }
 
+    /** What a tap on a video in a list does: it plays, unless it's the one in the player. */
+    func tap(on id: String, playlistId: String?, startAt: Double?) -> VideoTap {
+        VideoTap.on(id, playlist: playlistId, at: startAt, open: video?.id, openPlaylist: queue?.id, goesOn: error == nil && !ended)
+    }
+
+    /**
+     * The video in the player was tapped in a list: its page opens, and it
+     * goes on where it is, a paused one too. With [playlistId], that
+     * playlist's videos come after it from now on.
+     */
+    func reopen(playlistId: String? = nil) {
+        guard let video else { return }
+        if let playlistId {
+            queue = nil
+            queuePlace = nil
+            shuffle = false
+            detailsTask?.cancel()
+            detailsTask = Task { await loadDetails(video.id, playlistId: playlistId) }
+        }
+        expand()
+        if !loading, player.timeControlStatus == .paused { resume() }
+    }
+
     /** [reuse]: the stream links already fetched, when only the source changes. */
     private func load(_ item: VideoItem, playlistId: String?, startAt: Double?, reuse: StreamInfo? = nil) async {
         let settings = model.settings.settings
